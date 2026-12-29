@@ -1,0 +1,35 @@
+insert into profiles(id,name,email,role) values('10000000-0000-4000-8000-000000000001','Alex Morgan','alex@example.test','ADMIN');
+insert into profiles(id,name,email) select gen_random_uuid(),n,lower(replace(n,' ','.'))||'@example.test' from unnest(array['Mika Santos','Kai Reyes','Luca Cruz','Nina Garcia','Eli Navarro','Sam Flores','Isla Mercado','Theo Ramos']) n;
+insert into games(name) values('Path of Exile 2'),('Aion 2'),('Steam'),('Valorant'),('PlayStation');
+insert into categories(name) values('Currency'),('Game Key'),('Digital Voucher');
+insert into subtypes(name) values('Standard');
+insert into products(name,game_id,category_id,subtype_id,cost,price,threshold)
+select n,g.id,c.id,(select id from subtypes limit 1),cost,price,12 from (values
+ ('Divine Orb','Path of Exile 2','Currency',28000,37500),('Kinah Pack','Aion 2','Currency',15500,24000),('Steam Wallet ₱500','Steam','Digital Voucher',40500,50000),
+ ('Valorant Points','Valorant','Digital Voucher',22000,32000),('PSN Gift Card','PlayStation','Digital Voucher',62000,80000),('Early Access Key','Path of Exile 2','Game Key',88500,125000)) v(n,game,cat,cost,price) join games g on g.name=game join categories c on c.name=cat;
+do $$ declare p products%rowtype; buyer uuid; oid text; iid uuid; d int; j int; k int; units int; dt timestamptz;begin
+ for d in reverse 58..0 loop
+ for j in 1..(1+abs((sin(d*.38)*2+cos(d*.9)*1.7)::int)+(58-d)/15) loop
+ select * into p from products order by name offset mod(d*3+j*7,6) limit 1;
+ select id into buyer from profiles where role='RESELLER' order by name offset mod(d+3*j,8) limit 1;
+ units:=1+mod(j+d,3);dt:=now()-make_interval(days=>d,hours=>j);
+ insert into purchase_orders(owner_id,request_id,method,status,total,created_at) values(buyer,gen_random_uuid(),'QR Ph','Completed',units*p.price,dt) returning id into oid;
+ insert into purchase_order_items values(oid,p.id,p.name,units,p.price,units*p.cost);
+ insert into payments(order_id,status,paid_at) values(oid,'Paid',dt);
+ for k in 1..units loop
+ insert into inventory_items(product_id,cost,state,created_at) values(p.id,p.cost,'Sold',dt-interval '1 day') returning id into iid;
+ insert into reseller_inventory(item_id,owner_id,order_id,price) values(iid,buyer,oid,p.price);
+ end loop;
+ insert into transactions(owner_id,purchase_id,revenue,cost,created_at) values(buyer,oid,p.price*units,p.cost*units,dt);
+ end loop;end loop;
+ for p in select * from products loop
+ insert into inventory_items(product_id,cost) select p.id,p.cost from generate_series(1,case p.name when 'Early Access Key' then 7 when 'Kinah Pack' then 9 else 90+(p.price/1000) end);
+ end loop;
+ select * into p from products order by name limit 1;
+ insert into purchase_orders(owner_id,request_id,method,status,total,expires_at) values(buyer,gen_random_uuid(),'Manual GCash','Pending Verification',p.price*8,now()+interval '30 minutes') returning id into oid;
+ insert into purchase_order_items values(oid,p.id,p.name,8,p.price,p.cost*8);
+ insert into payments(order_id,status,reference) values(oid,'Pending Verification','SAMPLE-REFERENCE');
+ insert into stock_reservations select id,oid from inventory_items where product_id=p.id and state='Available' limit 8;
+ update inventory_items set state='Reserved' where id in(select item_id from stock_reservations);
+ insert into notifications(owner_id,title,body) select id,'Manual payment awaiting review',oid from profiles where role='ADMIN';
+end $$;

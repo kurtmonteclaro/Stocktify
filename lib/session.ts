@@ -86,8 +86,12 @@ export function isConfiguredAdminEmail(
 }
 
 function getAuthSecret(env: Record<string, string | undefined> = process.env): string {
-  const secret = env.AUTH_SECRET || env.NEXTAUTH_SECRET
-  if (secret && secret.length >= 16) return secret
+  const secret = (env.AUTH_SECRET || env.NEXTAUTH_SECRET || '').trim()
+  if (secret.length >= 16) return secret
+  const supabaseFallback = (env.SUPABASE_JWT_SECRET || env.SUPABASE_SERVICE_ROLE_KEY || '').trim()
+  if (supabaseFallback.length >= 16) {
+    return createHash('sha256').update('stockpulse-session:' + supabaseFallback).digest('hex')
+  }
   if (env.NODE_ENV !== 'production') return 'stockpulse-dev-local-auth-secret-only'
   throw new Error('Configure AUTH_SECRET (or NEXTAUTH_SECRET) with at least 16 characters.')
 }

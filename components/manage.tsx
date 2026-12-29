@@ -6,7 +6,6 @@ import {Dialog} from './ui/dialog'
 import {Button} from './ui/button'
 import {Form,Run,val,cents} from './forms'
 import {Orders} from './orders'
-import {Mfa} from './account'
 import {browser} from '@/lib/browser'
 
 const ADMIN_PRESET_CHANNELS=['GCash','Maya','MariBank','Metrobank'] as const
@@ -153,9 +152,6 @@ export function Settings(ctx:Ctx&{showSheet?:boolean}){
     <Button type="submit" variant="default" className="settings-btn" disabled={savingProfile}>{savingProfile?'Saving…':'Save profile'}</Button>
    </div>
   </form>
-
-  {/* Security Section (Separate Card) */}
-  {Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL)&&<Mfa/>}
 
   {/* Google Sheet Integration (Reseller only) */}
   {isReseller&&<section className="panel settings-card">

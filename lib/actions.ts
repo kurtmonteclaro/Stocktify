@@ -1,7 +1,6 @@
 import {z} from 'zod'
 import {parse} from 'csv-parse/sync'
 import {database,check,rows,one} from './db'
-import {requireMfa} from './auth'
 import {assertRole} from './rbac'
 import {getPrivateFileUrl,privateFileExists} from './storage'
 import {active,reserve,deliver,release,saveProduct,updateProductPrice,saveOrderNotes,customerOrder,customerStatus,releaseCustomerOrder,getDeliveryCard,shopOrder,shopOrderPay,shopOrderCancel,buySchema,money} from './commerce'
@@ -22,7 +21,7 @@ export async function action(u:any,op:string,input:unknown){
   return {id:order.id}
  }
  if(op==='sync'){assertRole(u,'RESELLER');await syncSheet(u.id);return {}}
- if(['settings','saveQrChannel','deleteQrChannel'].includes(op)){assertRole(u,['ADMIN','RESELLER']);await requireMfa()}
+ if(['settings','saveQrChannel','deleteQrChannel'].includes(op)){assertRole(u,['ADMIN','RESELLER'])}
  return db.tx(async q=>{
   const audit=async(detail:string)=>{await q.query('insert into audit_logs(actor,action,detail) values($1,$2,$3)',[u.id,op,detail])}
   if(['product','updatePrice','import','archive','suspend','pricing','approve','reject'].includes(op)){assertRole(u,'ADMIN');await active(q,u.id,'ADMIN')}

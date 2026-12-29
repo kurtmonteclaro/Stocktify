@@ -42,7 +42,7 @@ export async function snapshot(u:any){
   return JSON.parse(JSON.stringify({user:u,paymongoEnabled:false,products:[],shopListings,orders,resellers:[],stock:[],notifications,settings:{},merchant:{},sheet:null,pricing:[],merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
  }
 
- const [products,orders,customers,resellers,stock,notifications,settings,merchant,sheet,pricing,qrChannels,merchantQrChannels,instructions]=await Promise.all([
+ const [products,orders,customers,resellers,stock,notifications,settings,merchant,sheet,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports]=await Promise.all([
   rows(db,`select p.id,p.name,p.description,p.archived,p.threshold,p.min_units,p.max_units,g.name game,c.name category,s.name subtype,coalesce(r.price,p.price) price,${admin?'p.cost,':''}
    count(i.id) filter(where state='Available')::int available,${admin?"count(i.id) filter(where state='Reserved')::int reserved,count(i.id) filter(where state='Sold')::int sold,coalesce(sum(i.cost) filter(where state<>'Sold'),0)::float8 capital,":''}p.created_at
    from products p join games g on g.id=p.game_id join categories c on c.id=p.category_id join subtypes s on s.id=p.subtype_id left join reseller_pricing r on r.product_id=p.id and r.owner_id=$1 left join inventory_items i on i.product_id=p.id
@@ -58,7 +58,10 @@ export async function snapshot(u:any){
   admin?rows(db,'select * from reseller_pricing'):[],
   rows(db,'select * from payment_qr_channels where owner_id=$1 order by slot,created_at',[u.id]),
   admin?[]:rows(db,"select c.* from payment_qr_channels c join profiles p on p.id=c.owner_id where p.role='ADMIN' and c.enabled order by c.slot,c.created_at"),
-  rows(db,'select product_id,instructions,sell_price,updated_at from reseller_instructions where owner_id=$1',[u.id])
+  rows(db,'select product_id,instructions,sell_price,updated_at from reseller_instructions where owner_id=$1',[u.id]),
+  rows(db,`select d.*, d.refund_due::float8 refund_due, f.name reseller_name, coalesce(nullif(f.store_name,''),f.name) reseller_store,
+   (select count(*)::int from inventory_items i where i.product_id=d.product_id and i.state='Available') admin_available
+   from defective_reports d join profiles f on f.id=d.reseller_id ${admin?'':'where d.reseller_id=$1'} order by d.created_at desc`,admin?[]:[u.id])
  ])
- return JSON.parse(JSON.stringify({user:u,paymongoEnabled:Boolean(process.env.PAYMONGO_SECRET_KEY),products,shopListings:[],orders:[...orders,...customers].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)),resellers,stock,notifications,settings:settings||{},merchant:merchant||{},sheet:sheet||null,pricing,qrChannels,merchantQrChannels,instructions,merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
+ return JSON.parse(JSON.stringify({user:u,paymongoEnabled:Boolean(process.env.PAYMONGO_SECRET_KEY),products,shopListings:[],orders:[...orders,...customers].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)),resellers,stock,notifications,settings:settings||{},merchant:merchant||{},sheet:sheet||null,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
 }

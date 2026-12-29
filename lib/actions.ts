@@ -3,7 +3,7 @@ import {parse} from 'csv-parse/sync'
 import {database,check,rows,one} from './db'
 import {assertRole} from './rbac'
 import {getPrivateFileUrl,privateFileExists} from './storage'
-import {active,reserve,deliver,release,saveProduct,updateProductPrice,saveOrderNotes,customerOrder,customerStatus,releaseCustomerOrder,getDeliveryCard,shopOrder,shopOrderPay,shopOrderCancel,buySchema,money} from './commerce'
+import {active,reserve,deliver,release,saveProduct,updateProductPrice,saveOrderNotes,customerOrder,customerStatus,releaseCustomerOrder,getDeliveryCard,shopOrder,shopOrderPay,shopOrderCancel,reportDefective,replaceDefective,refundDefective,updateDefectiveNotes,buySchema,money} from './commerce'
 import {createQR,gatewayKey} from './paymongo'
 import {syncSheet} from './sheets'
 const orderId=z.string().regex(/^SP-\d{8}-\d+$/),idSchema=z.object({id:orderId})
@@ -24,8 +24,8 @@ export async function action(u:any,op:string,input:unknown){
  if(['settings','saveQrChannel','deleteQrChannel'].includes(op)){assertRole(u,['ADMIN','RESELLER'])}
  return db.tx(async q=>{
   const audit=async(detail:string)=>{await q.query('insert into audit_logs(actor,action,detail) values($1,$2,$3)',[u.id,op,detail])}
-  if(['product','updatePrice','import','archive','suspend','preApprove','pricing','approve','reject'].includes(op)){assertRole(u,'ADMIN');await active(q,u.id,'ADMIN')}
-  if(['proof','codes','saveResellerSellPrice'].includes(op))assertRole(u,'RESELLER')
+  if(['product','updatePrice','import','archive','suspend','preApprove','pricing','approve','reject','replaceDefective','refundDefective','defectiveNotes'].includes(op)){assertRole(u,'ADMIN');await active(q,u.id,'ADMIN')}
+  if(['proof','codes','saveResellerSellPrice','reportDefective'].includes(op))assertRole(u,'RESELLER')
   if(['shopOrder','shopPay','shopCancel','resellerQr'].includes(op))assertRole(u,'CUSTOMER')
   if(['payment','qr','cancel','saveQrChannel','deleteQrChannel','customer','customerStatus','releaseCustomerOrder','deliveryCard','saveInstructions','orderNotes'].includes(op))assertRole(u,['ADMIN','RESELLER'])
   if(op==='qrChannelUrl')assertRole(u,['ADMIN','RESELLER','CUSTOMER'])
@@ -64,6 +64,10 @@ export async function action(u:any,op:string,input:unknown){
     await q.query(`insert into reseller_instructions(owner_id,product_id,sell_price,updated_at) values($1,$2,$3,now()) on conflict(owner_id,product_id) do update set sell_price=excluded.sell_price,updated_at=now()`,[u.id,d.product,d.sellPrice])
     return {}
    }
+   case 'reportDefective':{const r=await reportDefective(q,u.id,input);await audit(`defective:${r.order_id}`);return r}
+   case 'replaceDefective':{const r=await replaceDefective(q,u.id,input);await audit(`replaceDefective:${r.id}`);return r}
+   case 'refundDefective':{const r=await refundDefective(q,u.id,input);await audit(`refundDefective:${r.id}`);return r}
+   case 'defectiveNotes':{const r=await updateDefectiveNotes(q,u.id,input);await audit(`defectiveNotes:${r.id}`);return r}
    case 'saveQrChannel':{
     const d=z.object({id:z.uuid().optional(),slot:z.number().int().min(1).max(20).optional().default(1),label:text.min(1),account_name:text.optional().default(''),account_number:text.optional().default(''),qr_path:text.optional().default(''),instructions:z.string().max(2000).optional().default(''),enabled:z.boolean().optional().default(true)}).parse(input)
     let qrUrl=''

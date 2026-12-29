@@ -1,6 +1,6 @@
 'use client'
 import {useCallback,useEffect,useMemo,useState} from 'react'
-import {ArrowDownToLine,CheckCircle2,ChevronLeft,ChevronRight,Copy,CreditCard,Download,ExternalLink,FileText,RefreshCw,ScanLine,Settings2,ShoppingCart,StickyNote} from 'lucide-react'
+import {AlertTriangle,ArrowDownToLine,CheckCircle2,ChevronLeft,ChevronRight,Copy,CreditCard,Download,ExternalLink,FileText,RefreshCw,ScanLine,Settings2,ShoppingCart,StickyNote} from 'lucide-react'
 import {Button} from './ui/button'
 import {Dialog} from './ui/dialog'
 import {Form,Run,val} from './forms'
@@ -90,6 +90,16 @@ export function Orders(ctx: Ctx & { view: string; owner?: string }) {
   const [sort, G] = useState('Newest first')
   const [page, P] = useState(0)
   const [noteTarget, setNoteTarget] = useState<Row | null>(null)
+  const [defectTarget, setDefectTarget] = useState<Row | null>(null)
+  const defectiveByOrder = useMemo(() => {
+    const map = new Map<string, Row[]>()
+    for (const r of d.defectiveReports || []) {
+      const arr = map.get(r.order_id) || []
+      arr.push(r)
+      map.set(r.order_id, arr)
+    }
+    return map
+  }, [d.defectiveReports])
 
   const base = d.orders.filter(
     (o) =>
@@ -267,6 +277,12 @@ export function Orders(ctx: Ctx & { view: string; owner?: string }) {
                         <Button size="sm" onClick={() => setNoteTarget(o)}>
                           <StickyNote size={13} /> {o.notes ? 'Edit Notes' : 'Add Notes'}
                         </Button>
+                        {((o.kind === 'Purchase' && o.status === 'Completed') || (o.kind === 'Customer' && ['Delivering', 'Completed'].includes(o.status))) &&
+                          (defectiveByOrder.get(o.id) || []).reduce((s, r) => s + Number(r.qty || 0), 0) < Number(o.qty || 1) && (
+                            <Button size="sm" onClick={() => setDefectTarget(o)}>
+                              <AlertTriangle size={13} /> Report defective
+                            </Button>
+                          )}
                       </div>
                     </td>
                   )}
@@ -302,6 +318,128 @@ export function Orders(ctx: Ctx & { view: string; owner?: string }) {
           </Button>
         </div>
       </section>
+      {isReseller && !ctx.owner && (d.defectiveReports || []).length > 0 && (
+        <section className="panel" style={{ marginTop: 18 }}>
+          <div className="panelheader">
+            <div>
+              <h2>
+                <AlertTriangle /> Reported defective items
+              </h2>
+              <p>Track admin stock replacements and supplier refunds for your reported items</p>
+            </div>
+            <span className="countpill">{(d.defectiveReports || []).length}</span>
+          </div>
+          <div className="tablewrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Order / product</th>
+                  <th>Defective code</th>
+                  <th>Replacement code</th>
+                  <th>Refund due</th>
+                  <th>Notes</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(d.defectiveReports || []).map((r) => (
+                  <tr key={r.id}>
+                    <td>
+                      <b>{r.product_name}</b>
+                      <small style={{ display: 'block', color: 'var(--muted)' }}>
+                        {r.order_id} · {r.qty} {Number(r.qty) === 1 ? 'unit' : 'units'} · {date(r.created_at)}
+                      </small>
+                    </td>
+                    <td>
+                      <code style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{r.defective_code || '—'}</code>
+                    </td>
+                    <td>
+                      {r.replacement_code ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <code style={{ fontSize: 12, whiteSpace: 'pre-wrap', color: 'var(--good)' }}>{r.replacement_code}</code>
+                          <Button
+                            size="sm"
+                            onClick={async () => {
+                              await navigator.clipboard.writeText(r.replacement_code)
+                              ctx.toast('Replacement code copied')
+                            }}
+                          >
+                            <Copy size={12} /> Copy
+                          </Button>
+                        </div>
+                      ) : (
+                        <small style={{ color: 'var(--muted)' }}>—</small>
+                      )}
+                    </td>
+                    <td className="amount">{php(r.refund_due, true)}</td>
+                    <td>
+                      <span style={{ fontSize: 12.5 }}>{r.reseller_notes}</span>
+                      {r.admin_notes && (
+                        <small style={{ display: 'block', color: 'var(--muted)' }}>
+                          <b>Admin:</b> {r.admin_notes}
+                        </small>
+                      )}
+                    </td>
+                    <td>
+                      <Status value={r.status} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+      {defectTarget && (
+        <Dialog
+          title={`Report defective item · ${defectTarget.order_number ? `Order #${defectTarget.order_number}` : defectTarget.id}`}
+          close={() => setDefectTarget(null)}
+        >
+          <p style={{ marginBottom: 12 }}>
+            <b>{defectTarget.product_name}</b> · Reporting a defective item will notify Admin immediately for stock replacement or supplier refund.
+          </p>
+          <Form
+            label="Submit defective report"
+            run={async (f) => {
+              await act(
+                'reportDefective',
+                {
+                  orderId: defectTarget.id,
+                  orderKind: defectTarget.kind,
+                  qty: Number(val(f, 'qty') || 1),
+                  notes: val(f, 'notes'),
+                },
+                'Defective item reported · Admin notified',
+              )
+              setDefectTarget(null)
+            }}
+          >
+            <Field label="Defective units">
+              <input
+                name="qty"
+                type="number"
+                min={1}
+                max={Math.max(
+                  1,
+                  Number(defectTarget.qty || 1) -
+                    (defectiveByOrder.get(defectTarget.id) || []).reduce((s, r) => s + Number(r.qty || 0), 0),
+                )}
+                defaultValue={1}
+                required
+              />
+            </Field>
+            <Field label="Reason / defective notes" wide>
+              <textarea
+                name="notes"
+                rows={4}
+                minLength={3}
+                required
+                placeholder="Describe the issue (e.g., invalid password, already redeemed, account locked)…"
+              />
+            </Field>
+          </Form>
+        </Dialog>
+      )}
       {noteTarget && (
         <Dialog
           title={`Transaction notes · ${noteTarget.order_number ? `Order #${noteTarget.order_number}` : noteTarget.id}`}
@@ -1117,11 +1255,19 @@ export function OrderDetail(ctx: Ctx & { o: Row; close: () => void }) {
   const [error, E] = useState('')
   const [now, N] = useState(Date.now())
   const [confirm, C] = useState(false)
+  const [reportingDefect, setReportingDefect] = useState(false)
   const admin = d.user.role === 'ADMIN'
+  const isReseller = d.user.role === 'RESELLER'
   const isShop = o.kind === 'Shop'
   const purchase = o.kind === 'Purchase'
   const auto = o.method === 'QR Ph'
   const pending = ['Pending', 'Awaiting Payment', 'Waiting for Payment'].includes(o.status)
+  const orderDefects = (d.defectiveReports || []).filter((r) => r.order_id === o.id)
+  const reportedDefectQty = orderDefects.reduce((s, r) => s + Number(r.qty || 0), 0)
+  const canReportDefect =
+    isReseller &&
+    ((purchase && o.status === 'Completed') || (!purchase && !isShop && ['Delivering', 'Completed'].includes(o.status))) &&
+    reportedDefectQty < Number(o.qty || 1)
 
   useEffect(() => {
     let live = true
@@ -1228,6 +1374,39 @@ export function OrderDetail(ctx: Ctx & { o: Row; close: () => void }) {
         </p>
       )}
       {card && <DeliveryCard card={card} toast={toast} />}
+      {orderDefects.length > 0 && (
+        <div className="notice" style={{ marginBottom: 14 }}>
+          {orderDefects.map((r) => (
+            <div key={r.id} style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <b>
+                  <AlertTriangle size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
+                  Defective report ({r.qty} {Number(r.qty) === 1 ? 'unit' : 'units'})
+                </b>
+                <Status value={r.status} />
+              </div>
+              <small>Reseller note: {r.reseller_notes}</small>
+              {r.admin_notes && <small>Admin note: {r.admin_notes}</small>}
+              {r.replacement_code && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
+                  <small style={{ color: 'var(--good)' }}>
+                    Replacement: <code>{r.replacement_code}</code>
+                  </small>
+                  <Button
+                    size="sm"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(r.replacement_code)
+                      toast('Replacement code copied')
+                    }}
+                  >
+                    <Copy size={12} /> Copy
+                  </Button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
       {extra.qr && pending && (
         <div className="qrbox">
           <small>{purchase ? `Admin ${o.method} QR` : isShop ? `${o.seller_name} payment QR` : 'Your customer payment QR'}</small>
@@ -1329,7 +1508,52 @@ export function OrderDetail(ctx: Ctx & { o: Row; close: () => void }) {
           </Run>
         </div>
       )}
+      {reportingDefect && canReportDefect && (
+        <div className="notice" style={{ marginTop: 12 }}>
+          <Form
+            label="Submit defective report"
+            run={async (f) => {
+              await act(
+                'reportDefective',
+                {
+                  orderId: o.id,
+                  orderKind: o.kind,
+                  qty: Number(val(f, 'qty') || 1),
+                  notes: val(f, 'notes'),
+                },
+                'Defective item reported · Admin notified',
+              )
+              setReportingDefect(false)
+            }}
+          >
+            <Field label="Defective units">
+              <input
+                name="qty"
+                type="number"
+                min={1}
+                max={Math.max(1, Number(o.qty || 1) - reportedDefectQty)}
+                defaultValue={1}
+                required
+              />
+            </Field>
+            <Field label="Defect reason / notes" wide>
+              <textarea
+                name="notes"
+                rows={3}
+                minLength={3}
+                required
+                placeholder="Describe why this item is defective…"
+              />
+            </Field>
+          </Form>
+        </div>
+      )}
       <div className="actionbar">
+        {canReportDefect && (
+          <Button onClick={() => setReportingDefect((v) => !v)}>
+            <AlertTriangle size={14} /> {reportingDefect ? 'Hide defect form' : 'Report defective'}
+          </Button>
+        )}
         {!purchase && !isShop && ['Paid', 'Delivering'].includes(o.status) && (
           <Run primary run={() => change('customerStatus', { status: 'Completed', reference: '' })}>
             Mark completed

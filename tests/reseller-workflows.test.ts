@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {embedded,one,rows} from '../lib/db'
-import {customerOrder,deliver,releaseCustomerOrder,reserve,saveOrderNotes,saveProduct,shopOrder} from '../lib/commerce'
+import {customerOrder,deliver,refundDefective,releaseCustomerOrder,replaceDefective,reportDefective,reserve,saveOrderNotes,saveProduct,shopOrder} from '../lib/commerce'
 
 test('Flow 1-3: Buying Stock (Maya Admin QR) -> Saved Instructions -> 3-stage Customer PO & Delivery Card', async () => {
   const db = await embedded()
@@ -255,4 +255,100 @@ test('Reseller default selling price applies to shopOrder while preserving whole
   const item = await one(db, 'select price, cost from customer_order_items where order_id=$1', [order.id])
   assert.equal(Number(item.price), 25000)
   assert.equal(Number(item.cost), 15000)
+})
+
+test('Reseller reports defective item -> notifies Admin -> Admin replaces with stock or logs supplier refund', async () => {
+  const db = await embedded()
+  const admin = randomUUID()
+  const reseller = randomUUID()
+
+  await db.query(
+    "insert into profiles(id,name,email,role,pre_approved) values($1,'Admin','admin@test.local','ADMIN',false),($2,'Defective Tester','tester@test.local','RESELLER',true)",
+    [admin, reseller],
+  )
+
+  const prod = await db.tx((q) =>
+    saveProduct(q, {
+      name: 'POE 2 – Twitch Drop',
+      game: 'POE 2',
+      category: 'Twitch Drop',
+      subtype: 'Full Pack',
+      description: '',
+      cost: 8000,
+      price: 12000,
+      threshold: 1,
+      qty: 3,
+      raw: '(CODE) u1 : p1\n(CODE) u2 : p2\n(CODE) u3 : p3',
+      formatCredentials: true,
+    }),
+  )
+
+  // Reseller buys 2 units (leaving 1 fresh unit in Admin stock for replacement)
+  const { order: po } = await db.tx((q) =>
+    reserve(q, reseller, {
+      product: prod.id,
+      qty: 2,
+      method: 'GCash',
+      request: randomUUID(),
+      finalize: true,
+    }),
+  )
+
+  // 1. Reseller reports 1 defective unit with notes
+  const rep1 = await db.tx((q) =>
+    reportDefective(q, reseller, {
+      orderId: po.id,
+      orderKind: 'Purchase',
+      qty: 1,
+      notes: 'Invalid login credentials upon testing',
+    }),
+  )
+  assert.equal(rep1.status, 'Pending')
+  assert.equal(Number(rep1.refund_due), 12000)
+  assert.equal(rep1.reseller_notes, 'Invalid login credentials upon testing')
+  assert.ok(rep1.defective_code.includes(':'))
+
+  // Admin receives automatic notification
+  const adminNotifs = await rows(
+    db,
+    "select title, body from notifications where owner_id=$1 and title='Defective item reported'",
+    [admin],
+  )
+  assert.equal(adminNotifs.length, 1)
+  assert.ok(adminNotifs[0].body.includes(po.id))
+
+  // 2. Admin replaces the defective item with the remaining fresh Admin stock
+  const replaced = await db.tx((q) =>
+    replaceDefective(q, admin, {
+      id: rep1.id,
+      adminNotes: 'Replaced from remaining batch; supplier claim filed',
+    }),
+  )
+  assert.equal(replaced.status, 'Replaced')
+  assert.ok(replaced.replacement_code.includes(':'))
+  assert.notEqual(replaced.replacement_code, rep1.defective_code)
+
+  // Reseller now has 2 Available units again (1 original + 1 replacement) and 1 Defective
+  const avail = await rows(db, "select * from reseller_inventory where owner_id=$1 and state='Available'", [reseller])
+  const def = await rows(db, "select * from reseller_inventory where owner_id=$1 and state='Defective'", [reseller])
+  assert.equal(avail.length, 2)
+  assert.equal(def.length, 1)
+
+  // 3. Reseller reports a second defective unit -> Admin has 0 stock left, so Admin marks it Refunded
+  const rep2 = await db.tx((q) =>
+    reportDefective(q, reseller, {
+      orderId: po.id,
+      orderKind: 'Purchase',
+      qty: 1,
+      notes: 'Account locked by provider',
+    }),
+  )
+  await assert.rejects(
+    db.tx((q) => replaceDefective(q, admin, { id: rep2.id, adminNotes: '' })),
+  )
+  const refunded = await db.tx((q) =>
+    refundDefective(q, admin, { id: rep2.id, adminNotes: 'Refunded via GCash ref #998877' }),
+  )
+  assert.equal(refunded.status, 'Refunded')
+  assert.equal(refunded.admin_notes, 'Refunded via GCash ref #998877')
 })

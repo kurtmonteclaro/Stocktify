@@ -4,7 +4,7 @@ import type {ReactNode} from 'react'
 import {BrandLogo} from './brand'
 export {BrandLogo}
 export type Row=Record<string,any>
-export type Data={user:Row,paymongoEnabled?:boolean,products:Row[],shopListings?:Row[],orders:Row[],resellers:Row[],stock:Row[],notifications:Row[],settings:Row,merchant:Row,sheet:Row|null,pricing:Row[],qrChannels?:Row[],merchantQrChannels?:Row[],instructions?:Row[],merchantName:string}
+export type Data={user:Row,paymongoEnabled?:boolean,products:Row[],shopListings?:Row[],orders:Row[],resellers:Row[],stock:Row[],notifications:Row[],settings:Row,merchant:Row,sheet:Row|null,pricing:Row[],qrChannels?:Row[],merchantQrChannels?:Row[],instructions?:Row[],defectiveReports?:Row[],merchantName:string}
 export type Ctx={d:Data,go:(v:string)=>void,refresh:()=>Promise<void>,act:(op:string,input?:unknown,msg?:string)=>Promise<any>,toast:(m:string)=>void,openOrder:(id:string)=>void}
 export const php=(c:number,dec=false)=>new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP',minimumFractionDigits:dec?2:0,maximumFractionDigits:dec?2:2}).format(Number(c||0)/100)
 export const date=(d:any,year=false)=>new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Manila',month:'short',day:'numeric',...(year?{year:'numeric'}:{})}).format(new Date(d))
@@ -13,8 +13,8 @@ export const day=(d:any)=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila
 export function Brand(){return <BrandLogo size="md"/>}
 export function ProductIcon({name=''}:{name?:string}){const n=name.toLowerCase();const Icon=(n.includes('orb')?Flame:n.includes('kinah')?Diamond:n.includes('steam')?Gamepad2:n.includes('valorant')?Hexagon:n.includes('key')?KeyRound:Layers3) as typeof Flame;return <span className="producticon"><Icon size={16} strokeWidth={1.75}/></span>}
 export function Status({value}:{value:string}){
- const good=['Completed','Confirmed','Pre-approved','Paid','Delivering','Active','Available','In Stock'].includes(value)||value.endsWith('available')
- const bad=['Cancelled','Failed','Suspended','Expired','Refunded','Out of stock'].includes(value)
+ const good=['Completed','Confirmed','Pre-approved','Paid','Delivering','Active','Available','In Stock','Replaced'].includes(value)||value.endsWith('available')
+ const bad=['Cancelled','Failed','Suspended','Expired','Refunded','Out of stock','Defective'].includes(value)
  const tone=good?'good':bad?'bad':'waiting'
  const Icon=good?CheckCircle2:bad?AlertCircle:Clock
  return <span className={'badge '+tone}><Icon size={11} strokeWidth={2}/>{value}</span>

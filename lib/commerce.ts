@@ -276,3 +276,69 @@ export async function saveProduct(q:Query,input:unknown){
  }
  return p
 }
+export const reportDefectiveSchema=z.object({orderId:z.string().regex(/^SP-\d{8}-\d+$/),orderKind:z.enum(['Purchase','Customer']),qty:qty.optional().default(1),notes:z.string().trim().min(3,'Please describe what is defective about this item.').max(2000)}).strict()
+export async function reportDefective(q:Query,resellerId:string,input:unknown){
+ const d=reportDefectiveSchema.parse(input)
+ const reseller=await active(q,resellerId,'RESELLER')
+ let productId='',productName='',purchaseOrderId=''
+ let items:Record<string,any>[]=[]
+ if(d.orderKind==='Purchase'){
+  const o=await one(q,'select * from purchase_orders where id=$1 and owner_id=$2 for update',[d.orderId,resellerId])
+  check(o,'Order unavailable.',404)
+  check(o.status==='Completed','Only confirmed stock orders can be reported as defective.',409)
+  const line=await one(q,'select product_id,product_name from purchase_order_items where order_id=$1',[d.orderId])
+  check(line,'Order item unavailable.',404)
+  productId=line.product_id;productName=line.product_name;purchaseOrderId=o.id
+  items=await rows(q,`select r.item_id,r.order_id,r.price,i.secret from reseller_inventory r join inventory_items i on i.id=r.item_id where r.owner_id=$1 and r.order_id=$2 and r.state<>'Defective' order by case when r.state='Available' then 0 else 1 end,i.created_at,r.item_id limit $3 for update of r`,[resellerId,d.orderId,d.qty])
+ }else{
+  const o=await one(q,'select * from customer_orders where id=$1 and owner_id=$2 for update',[d.orderId,resellerId])
+  check(o,'Order unavailable.',404)
+  check(['Delivering','Completed'].includes(o.status),'Only released or completed customer orders can be reported as defective.',409)
+  const line=await one(q,'select product_id,product_name from customer_order_items where order_id=$1',[d.orderId])
+  check(line,'Order item unavailable.',404)
+  productId=line.product_id;productName=line.product_name
+  items=await rows(q,`select r.item_id,r.order_id,r.price,i.secret from reseller_inventory r join inventory_items i on i.id=r.item_id where r.owner_id=$1 and r.customer_order=$2 and r.state<>'Defective' order by i.created_at,r.item_id limit $3 for update of r`,[resellerId,d.orderId,d.qty])
+  purchaseOrderId=items[0]?.order_id||''
+ }
+ check(items.length===d.qty,'Requested defective quantity exceeds remaining reportable units for this order.',409)
+ await q.query("update reseller_inventory set state='Defective' where item_id=any($1::uuid[])",[items.map(x=>x.item_id)])
+ const refundDue=items.reduce((sum,x)=>sum+Number(x.price||0),0)
+ const defectiveCode=items.map((x,idx)=>x.secret||`${productName} #${idx+1}`).join('\n')
+ const rep=await one(q,`insert into defective_reports(order_id,order_kind,purchase_order_id,reseller_id,product_id,product_name,defective_item_id,defective_code,qty,refund_due,reseller_notes,status) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'Pending') returning *`,[d.orderId,d.orderKind,purchaseOrderId||null,resellerId,productId,productName,items[0].item_id,defectiveCode,d.qty,refundDue,d.notes])
+ await notify(q,null,'Defective item reported',`${d.orderId} · ${reseller.name} · ${d.qty}× ${productName} — ${d.notes.slice(0,120)}`)
+ return rep
+}
+export async function replaceDefective(q:Query,adminId:string,input:unknown){
+ await active(q,adminId,'ADMIN')
+ const d=z.object({id:z.uuid(),adminNotes:z.string().trim().max(2000).optional().default('')}).strict().parse(input)
+ const rep=await one(q,'select * from defective_reports where id=$1 for update',[d.id])
+ check(rep,'Defective report unavailable.',404)
+ check(rep.status==='Pending','This defective report has already been resolved.',409)
+ const replacements=await rows(q,"select id,secret from inventory_items where product_id=$1 and state='Available' order by created_at,id limit $2 for update skip locked",[rep.product_id,rep.qty])
+ check(replacements.length===Number(rep.qty),'Insufficient available admin stock to replace this defective item. Restock first or mark as refunded.',409)
+ const repIds=replacements.map(x=>x.id)
+ const unitWholesale=Math.round(Number(rep.refund_due)/Math.max(1,Number(rep.qty)))
+ await q.query("update inventory_items set state='Sold' where id=any($1::uuid[])",[repIds])
+ await q.query("insert into reseller_inventory(item_id,owner_id,order_id,price,state) select unnest($1::uuid[]),$2,$3,$4,'Available'",[repIds,rep.reseller_id,rep.purchase_order_id,unitWholesale])
+ const replacementCode=replacements.map((x,idx)=>x.secret||`${rep.product_name} #${idx+1}`).join('\n')
+ const updated=await one(q,"update defective_reports set status='Replaced',replacement_item_id=$2,replacement_code=$3,admin_notes=coalesce(nullif($4,''),admin_notes),resolved_at=now() where id=$1 returning *",[rep.id,replacements[0].id,replacementCode,d.adminNotes])
+ await notify(q,rep.reseller_id,'Defective item replaced',`${rep.order_id} · ${rep.qty}× ${rep.product_name} replaced with fresh stock in your inventory.`)
+ return updated
+}
+export async function refundDefective(q:Query,adminId:string,input:unknown){
+ await active(q,adminId,'ADMIN')
+ const d=z.object({id:z.uuid(),adminNotes:z.string().trim().max(2000).optional().default('')}).strict().parse(input)
+ const rep=await one(q,'select * from defective_reports where id=$1 for update',[d.id])
+ check(rep,'Defective report unavailable.',404)
+ check(rep.status==='Pending','This defective report has already been resolved.',409)
+ const updated=await one(q,"update defective_reports set status='Refunded',admin_notes=coalesce(nullif($2,''),admin_notes),resolved_at=now() where id=$1 returning *",[rep.id,d.adminNotes])
+ await notify(q,rep.reseller_id,'Defective item refunded',`${rep.order_id} · ${rep.qty}× ${rep.product_name} marked as refunded by Admin.`)
+ return updated
+}
+export async function updateDefectiveNotes(q:Query,adminId:string,input:unknown){
+ await active(q,adminId,'ADMIN')
+ const d=z.object({id:z.uuid(),adminNotes:z.string().trim().max(2000)}).strict().parse(input)
+ const updated=await one(q,'update defective_reports set admin_notes=$2 where id=$1 returning *',[d.id,d.adminNotes])
+ check(updated,'Defective report unavailable.',404)
+ return updated
+}

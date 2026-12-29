@@ -1,5 +1,15 @@
-import {Account} from '@/components/account'
-import {sample} from '@/lib/db'
 import {redirect} from 'next/navigation'
-export const dynamic='force-dynamic'
-export default async function Page({searchParams}:{searchParams:Promise<{mode?:string,error?:string}>}){if(sample)redirect('/');const p=await searchParams;return <Account initial={p.mode==='reset'?'reset':'login'} error={p.error||''}/>}
+import {Account} from '@/components/account'
+
+export const dynamic = 'force-dynamic'
+
+export default async function Page({ searchParams }: { searchParams: Promise<{ mode?: string; error?: string }> }) {
+  const p = await searchParams
+  if (p.mode === 'reset') {
+    return <Account initial="reset" error={p.error || ''} />
+  }
+  if (p.mode === 'register') {
+    redirect('/signup' + (p.error ? '?error=' + encodeURIComponent(p.error) : ''))
+  }
+  redirect('/login' + (p.error ? '?error=' + encodeURIComponent(p.error) : ''))
+}

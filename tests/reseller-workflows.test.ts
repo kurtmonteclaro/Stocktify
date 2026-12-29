@@ -1,0 +1,140 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
+import {embedded,one,rows} from '../lib/db'
+import {customerOrder,deliver,releaseCustomerOrder,reserve,saveOrderNotes,saveProduct} from '../lib/commerce'
+
+test('Flow 1-3: Buying Stock (Maya Admin QR) -> Saved Instructions -> 3-stage Customer PO & Delivery Card', async () => {
+  const db = await embedded()
+  const admin = randomUUID()
+  const reseller = randomUUID()
+
+  await db.query(
+    "insert into profiles(id,name,email,role,vouch_url) values($1,'Admin','admin@test.local','ADMIN',''),($2,'Mika Reseller','mika@test.local','RESELLER','https://vouch.example.test/mika')",
+    [admin, reseller],
+  )
+
+  // Admin configures Maya QR channel
+  const adminMayaQr = `${admin}/qr/${randomUUID()}.png`
+  await db.query(
+    "insert into payment_qr_channels(owner_id,slot,label,account_name,account_number,qr_path,enabled) values($1,2,'Maya','Admin Maya','09171112222',$2,true)",
+    [admin, adminMayaQr],
+  )
+
+  // Reseller configures labeled QR 1 (MariBank)
+  const resellerQrPath = `${reseller}/qr/${randomUUID()}.png`
+  const resellerQr = await one(
+    db,
+    "insert into payment_qr_channels(owner_id,slot,label,account_name,account_number,qr_path,enabled) values($1,1,'MariBank','Mika Shop','1234-5678',$2,true) returning id",
+    [reseller, resellerQrPath],
+  )
+
+  const prod = await db.tx((q) =>
+    saveProduct(q, {
+      name: 'Twitch Drop – Full Pack',
+      game: 'POE 2',
+      category: 'Twitch Drop',
+      subtype: 'Full Pack',
+      description: '',
+      cost: 10000,
+      price: 15000,
+      threshold: 2,
+      qty: 2,
+      raw: 'POE2-DROP-001\nPOE2-DROP-002',
+    }),
+  )
+
+  // Flow 1: Reseller places finalized order with Maya -> status Pending Verification
+  const { order: po } = await db.tx((q) =>
+    reserve(q, reseller, {
+      product: prod.id,
+      qty: 2,
+      method: 'Maya',
+      request: randomUUID(),
+      finalize: true,
+      reference: 'MAYA-8899',
+    }),
+  )
+  assert.equal(po.status, 'Pending Verification')
+  assert.equal(po.recipient.label, 'Maya')
+  assert.equal(po.recipient.qr_path, adminMayaQr)
+
+  // Admin verifies & approves -> stock transfers to reseller_inventory
+  await db.tx(async (q) => deliver(q, await one(q, 'select * from purchase_orders where id=$1 for update', [po.id]), null))
+  const resellerStock = await rows(
+    db,
+    `select r.item_id, g.name game, c.name category, s.name subtype
+     from reseller_inventory r
+     join inventory_items i on i.id=r.item_id
+     join products p on p.id=i.product_id
+     join games g on g.id=p.game_id
+     join categories c on c.id=p.category_id
+     join subtypes s on s.id=p.subtype_id
+     where r.owner_id=$1 and r.state='Available'`,
+    [reseller],
+  )
+  assert.equal(resellerStock.length, 2)
+  assert.equal(resellerStock[0].game, 'POE 2')
+  assert.equal(resellerStock[0].category, 'Twitch Drop')
+  assert.equal(resellerStock[0].subtype, 'Full Pack')
+
+  // Flow 2: Reseller saves default instructions for the item
+  const savedInstr = 'Twitch Drop – Full Pack: Link your POE 2 account and claim within 24 hours.'
+  await db.query(
+    'insert into reseller_instructions(owner_id,product_id,instructions) values($1,$2,$3)',
+    [reseller, prod.id, savedInstr],
+  )
+
+  // Flow 3 Stage 1: Create Customer PO with discount, labeled QR, custom message, auto-filled instructions & vouch URL
+  const co = await db.tx((q) =>
+    customerOrder(q, reseller, {
+      request: randomUUID(),
+      product: prod.id,
+      qty: 1,
+      price: 22000,
+      discount: 2000,
+      buyer: 'Customer One',
+      method: 'MariBank (QR 1)',
+      instructions: '',
+      notes: 'Thanks for purchasing!',
+      vouchUrl: '',
+      qrChannelId: resellerQr.id,
+      stageFlow: true,
+    }),
+  )
+  assert.equal(co.status, 'Waiting for Payment')
+  assert.ok(Number(co.order_number) >= 110001)
+  assert.equal(Number(co.total), 20000)
+  assert.equal(co.instructions, savedInstr)
+  assert.equal(co.vouch_url, 'https://vouch.example.test/mika')
+
+  // Flow 3 Stage 2 -> Stage 3: Mark PAID -> transitions to Delivering, deducts stock, returns Delivery Card
+  const card = await db.tx((q) => releaseCustomerOrder(q, reseller, co.id, 'MB-REF-123'))
+  assert.equal(card.status, 'Delivering')
+  assert.equal(card.codes.length, 1)
+  assert.ok(['POE2-DROP-001', 'POE2-DROP-002'].includes(card.codes[0]))
+  assert.equal(card.instructions, savedInstr)
+  assert.equal(card.notes, 'Thanks for purchasing!')
+  assert.equal(card.vouch_url, 'https://vouch.example.test/mika')
+
+  // Verify stock deducted and exact profit recorded (20000 - 15000 = 5000)
+  const remaining = await rows(
+    db,
+    "select * from reseller_inventory where owner_id=$1 and state='Available'",
+    [reseller],
+  )
+  assert.equal(remaining.length, 1)
+  const tx = await one(db, 'select revenue, cost, revenue - cost profit from transactions where customer_id=$1', [co.id])
+  assert.equal(Number(tx.revenue), 20000)
+  assert.equal(Number(tx.cost), 15000)
+  assert.equal(Number(tx.profit), 5000)
+
+  // Reseller transaction notes persist on both Purchase and Customer orders, and reject other users
+  const pNote = await db.tx((q) => saveOrderNotes(q, reseller, { id: po.id, kind: 'Purchase', notes: 'Paid via Maya morning batch' }))
+  assert.equal(pNote.notes, 'Paid via Maya morning batch')
+  const cNote = await db.tx((q) => saveOrderNotes(q, reseller, { id: co.id, kind: 'Customer', notes: 'Buyer confirmed receipt' }))
+  assert.equal(cNote.notes, 'Buyer confirmed receipt')
+  await assert.rejects(
+    db.tx((q) => saveOrderNotes(q, admin, { id: po.id, kind: 'Purchase', notes: 'Should fail for non-owner' })),
+  )
+})

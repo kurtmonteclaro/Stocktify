@@ -1,11 +1,14 @@
 import {z} from 'zod'
 import {check,one,rows,type Query} from './db'
+import {parseCredentialCodes} from './restock'
 export const money=z.number().int().min(0).max(100000000)
 const qty=z.number().int().min(1).max(5000)
 const word=z.string().trim().min(1).max(120)
-export const buySchema=z.object({product:z.uuid(),qty,method:z.enum(['QR Ph','Manual GCash','Manual Bank']),request:z.uuid()}).strict()
-export const customerSchema=z.object({request:z.uuid(),product:z.uuid(),qty,price:money,discount:money,buyer:word,method:word,instructions:z.string().max(2000),notes:z.string().max(2000)}).strict()
-export const productSchema=z.object({id:z.uuid().optional(),name:word,game:word,category:word,subtype:word,description:z.string().max(2000),cost:money,price:money.min(100),threshold:z.number().int().min(0).max(100000),qty:z.number().int().min(0).max(5000),raw:z.string().max(1000000)}).strict()
+export const ADMIN_QR_METHODS=['GCash','Maya','MariBank','Metrobank'] as const
+export const buySchema=z.object({product:z.uuid(),qty,method:z.enum(['QR Ph','Manual GCash','Manual Bank','GCash','Maya','MariBank','Metrobank']),request:z.uuid(),finalize:z.boolean().optional(),reference:z.string().trim().max(100).optional(),proof:z.string().trim().max(180).optional()}).strict()
+export const customerSchema=z.object({request:z.uuid(),product:z.uuid(),qty,price:money,discount:money,buyer:word,method:word,instructions:z.string().max(2000),notes:z.string().max(2000),vouchUrl:z.string().trim().max(500).optional().default(''),qrChannelId:z.uuid().nullable().optional(),stageFlow:z.boolean().optional().default(false)}).strict()
+export const shopOrderSchema=z.object({request:z.uuid(),reseller:z.uuid(),product:z.uuid(),qty,method:z.enum(['GCash','Bank transfer','Cash']),notes:z.string().max(2000).optional().default('')}).strict()
+export const productSchema=z.object({id:z.uuid().optional(),name:word,game:word,category:word,subtype:word,description:z.string().max(2000),cost:money,price:money.min(100),threshold:z.number().int().min(0).max(100000),minUnits:z.number().int().min(1).max(5000).optional().default(1),maxUnits:z.number().int().min(1).max(5000).optional().default(5000),qty:z.number().int().min(0).max(5000),raw:z.string().max(1000000),formatCredentials:z.boolean().optional().default(false)}).strict()
 export async function notify(q:Query,id:string|null,title:string,body:string){
  await q.query("insert into notifications(owner_id,title,body) select id,$2,$3 from profiles where id=$1 or ($1 is null and role='ADMIN')",[id,title,body])
 }
@@ -18,23 +21,37 @@ export async function reserve(q:Query,owner:string,input:unknown){
  const d=buySchema.parse(input);await active(q,owner,'RESELLER')
  const prior=await one(q,'select * from purchase_orders where request_id=$1 and owner_id=$2',[d.request,owner])
  if(prior){const item=await one(q,'select product_id,qty from purchase_order_items where order_id=$1',[prior.id]);check(item.product_id===d.product&&item.qty===d.qty&&prior.method===d.method,'This request was already used for a different purchase.',409);return {order:prior,fresh:false}}
- let recipient=null
+ let recipient:any=null
  if(d.method!=='QR Ph'){
- const settings=await one(q,"select s.* from payment_settings s join profiles p on p.id=s.owner_id where p.role='ADMIN' and s.enabled")
- recipient=settings
- check(settings&&(d.method==='Manual GCash'?settings.gcash_qr:settings.bank_qr),'This manual payment method is unavailable.')
+  if(['GCash','Maya','MariBank','Metrobank'].includes(d.method)){
+   const channel=await one(q,"select c.* from payment_qr_channels c join profiles p on p.id=c.owner_id where p.role='ADMIN' and c.enabled and lower(c.label)=lower($1) order by c.slot,c.created_at limit 1",[d.method])
+   if(channel){
+    recipient=channel
+   }else{
+    const settings=await one(q,"select s.* from payment_settings s join profiles p on p.id=s.owner_id where p.role='ADMIN' and s.enabled")
+    const fallbackQr=d.method==='GCash'?settings?.gcash_qr:d.method==='Metrobank'?settings?.bank_qr:''
+    recipient=fallbackQr?{...settings,label:d.method,qr_path:fallbackQr,account_name:d.method==='GCash'?settings.gcash_name:settings.bank_account,account_number:d.method==='GCash'?settings.gcash_number:settings.bank_number}:null
+   }
+  }else{
+   const settings=await one(q,"select s.* from payment_settings s join profiles p on p.id=s.owner_id where p.role='ADMIN' and s.enabled")
+   recipient=settings
+   check(settings&&(d.method==='Manual GCash'?settings.gcash_qr:settings.bank_qr),'This manual payment method is unavailable.')
+  }
  }
- const p=await one(q,`select p.name,coalesce(r.price,p.price) price from products p left join reseller_pricing r on r.product_id=p.id and r.owner_id=$2 where p.id=$1 and not p.archived for share of p`,[d.product,owner])
+ const p=await one(q,`select p.name,p.min_units,p.max_units,coalesce(r.price,p.price) price from products p left join reseller_pricing r on r.product_id=p.id and r.owner_id=$2 where p.id=$1 and not p.archived for share of p`,[d.product,owner])
  check(p,'Product unavailable.')
+ check(d.qty>=Number(p.min_units||1),`Minimum purchasable quantity for ${p.name} is ${p.min_units}.`,400)
+ check(d.qty<=Number(p.max_units||5000),`Maximum purchasable quantity for ${p.name} is ${p.max_units}.`,400)
  const stock=await rows(q,"select id,cost from inventory_items where product_id=$1 and state='Available' order by created_at,id limit $2 for update skip locked",[d.product,d.qty])
  check(stock.length===d.qty,'Insufficient available stock.',409)
- const order=await one(q,'insert into purchase_orders(owner_id,request_id,method,total,recipient) values($1,$2,$3,$4,$5) returning *',[owner,d.request,d.method,p.price*d.qty,recipient?JSON.stringify(recipient):null])
+ const initialStatus=d.finalize&&d.method!=='QR Ph'?'Pending Verification':'Pending'
+ const order=await one(q,'insert into purchase_orders(owner_id,request_id,method,status,total,recipient) values($1,$2,$3,$4,$5,$6) returning *',[owner,d.request,d.method,initialStatus,p.price*d.qty,recipient?JSON.stringify(recipient):null])
  const ids=stock.map(r=>r.id)
  await q.query('insert into purchase_order_items values($1,$2,$3,$4,$5,$6)',[order.id,d.product,p.name,d.qty,p.price,stock.reduce((s,x)=>s+x.cost,0)])
  await q.query("update inventory_items set state='Reserved' where id=any($1::uuid[])",[ids])
  await q.query('insert into stock_reservations select unnest($1::uuid[]),$2',[ids,order.id])
- await q.query('insert into payments(order_id) values($1)',[order.id])
- await notify(q,null,'New purchase order',order.id)
+ await q.query("insert into payments(order_id,status,reference,proof) values($1,$2,nullif($3,''),nullif($4,''))",[order.id,initialStatus,d.reference?d.reference.toUpperCase():'',d.proof||''])
+ await notify(q,null,initialStatus==='Pending Verification'?'Manual payment awaiting approval':'New purchase order',order.id)
  return {order,fresh:true}
 }
 export async function release(q:Query,order:any,status:'Expired'|'Failed'|'Cancelled'){
@@ -72,45 +89,182 @@ export async function deliver(q:Query,order:any,providerId:string|null){
  const stock=await one(q,"select (select count(*) from inventory_items where product_id=p.id and state='Available')<=threshold low from products p where id=$1",[line.product_id])
  if(stock.low)await notify(q,null,'Low inventory',line.product_name)
 }
+export const updatePriceSchema=z.object({id:z.uuid(),price:money.min(100)}).strict()
+export async function updateProductPrice(q:Query,input:unknown){
+ check(input&&typeof input==='object'&&!('cost' in (input as Record<string,unknown>)),'Base cost is locked and cannot be changed from Manage Inventory.',403)
+ const d=updatePriceSchema.parse(input)
+ const p=await one(q,'update products set price=$2 where id=$1 returning id,name,price,cost',[d.id,d.price])
+ check(p,'Product unavailable.',404)
+ return p
+}
+export async function activeSeller(q:Query,id:string){
+ const user=await one(q,'select * from profiles where id=$1 for no key update',[id])
+ check(user&&(user.role==='ADMIN'||user.role==='RESELLER'),'Access denied.',403)
+ check(!user.suspended,'This account is suspended.',403)
+ return user
+}
+export const orderNotesSchema=z.object({id:z.string().regex(/^SP-\d{8}-\d+$/),kind:z.enum(['Purchase','Customer']),notes:z.string().trim().max(2000)}).strict()
+export async function saveOrderNotes(q:Query,owner:string,input:unknown){
+ await activeSeller(q,owner)
+ const d=orderNotesSchema.parse(input)
+ const table=d.kind==='Purchase'?'purchase_orders':'customer_orders'
+ const row=await one(q,`update ${table} set notes=$2 where id=$1 and owner_id=$3 returning id,notes`,[d.id,d.notes,owner])
+ check(row,'Transaction unavailable.',404)
+ return row
+}
 export async function customerOrder(q:Query,owner:string,input:unknown){
- const d=customerSchema.parse(input);await active(q,owner,'RESELLER')
+ const d=customerSchema.parse(input);const seller=await activeSeller(q,owner)
  const previous=await one(q,'select * from customer_orders where owner_id=$1 and request_id=$2',[owner,d.request]);if(previous)return previous
- const stock=await rows(q,`select r.item_id,r.price,p.name from reseller_inventory r join inventory_items i on i.id=r.item_id join products p on i.product_id=p.id where r.owner_id=$1 and p.id=$2 and r.state='Available' order by i.created_at,i.id limit $3 for update of r skip locked`,[owner,d.product,d.qty])
+ const isAdmin=seller.role==='ADMIN'
+ const stock=isAdmin
+  ?await rows(q,`select i.id item_id,i.cost price,p.name from inventory_items i join products p on i.product_id=p.id where p.id=$1 and i.state='Available' order by i.created_at,i.id limit $2 for update of i skip locked`,[d.product,d.qty])
+  :await rows(q,`select r.item_id,r.price,p.name from reseller_inventory r join inventory_items i on i.id=r.item_id join products p on i.product_id=p.id where r.owner_id=$1 and p.id=$2 and r.state='Available' order by i.created_at,i.id limit $3 for update of r skip locked`,[owner,d.product,d.qty])
  check(stock.length===d.qty,'Insufficient stock in your inventory.',409)
  const total=d.price*d.qty-d.discount;check(total>=0,'Discount exceeds the order subtotal.')
- const o=await one(q,'insert into customer_orders(owner_id,buyer,total,discount,method,instructions,notes,request_id) values($1,$2,$3,$4,$5,$6,$7,$8) returning *',[owner,d.buyer,total,d.discount,d.method,d.instructions,d.notes,d.request])
- await q.query('insert into customer_order_items values($1,$2,$3,$4,$5,$6)',[o.id,d.product,stock[0].name,d.qty,d.price,stock.reduce((n,r)=>n+r.price,0)])
- await q.query("update reseller_inventory set state='Reserved',customer_order=$1 where item_id=any($2::uuid[])",[o.id,stock.map(r=>r.item_id)])
+ let instructions=d.instructions.trim()
+ if(!instructions){
+  const saved=await one(q,'select instructions from reseller_instructions where owner_id=$1 and product_id=$2',[owner,d.product])
+  instructions=saved?.instructions||''
+ }
+ const vouchUrl=d.vouchUrl||seller.vouch_url||''
+ const initialStatus=d.stageFlow?'Waiting for Payment':'Pending'
+ const o=await one(q,'insert into customer_orders(owner_id,buyer,total,discount,method,instructions,notes,vouch_url,qr_channel_id,status,request_id) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning *',[owner,d.buyer,total,d.discount,d.method,instructions,d.notes,vouchUrl,d.qrChannelId||null,initialStatus,d.request])
+ await q.query('insert into customer_order_items values($1,$2,$3,$4,$5,$6)',[o.id,d.product,stock[0].name,d.qty,d.price,stock.reduce((n,r)=>n+Number(r.price),0)])
+ if(isAdmin){
+  await q.query("update inventory_items set state='Reserved',customer_order=$1 where id=any($2::uuid[])",[o.id,stock.map(r=>r.item_id)])
+ }else{
+  await q.query("update reseller_inventory set state='Reserved',customer_order=$1 where item_id=any($2::uuid[])",[o.id,stock.map(r=>r.item_id)])
+ }
  return o
 }
+export async function releaseCustomerOrder(q:Query,owner:string,id:string,ref=''){
+ const seller=await activeSeller(q,owner)
+ const o=await one(q,'select * from customer_orders where id=$1 and owner_id=$2 for update',[id,owner]);check(o,'Order unavailable.',404)
+ check(!['Cancelled'].includes(o.status),'Cancelled orders cannot be released.',409)
+ if(['Pending','Waiting for Payment','Paid'].includes(o.status)){
+  const cleanRef=ref.trim()||(o.reference||('PAID-'+o.id))
+  await q.query("update customer_orders set status='Delivering',reference=$2 where id=$1",[id,cleanRef])
+  if(seller.role==='ADMIN'){
+   await q.query("update inventory_items set state='Sold' where customer_order=$1",[id])
+  }else{
+   await q.query("update reseller_inventory set state='Sold' where customer_order=$1",[id])
+  }
+  await q.query('insert into transactions(owner_id,customer_id,revenue,cost) select $1,$2,$3,cost from customer_order_items where order_id=$2 on conflict(customer_id) do nothing',[owner,id,o.total])
+  await notify(q,owner,'Order paid · code released for delivery',id)
+  if(o.customer_id)await notify(q,o.customer_id,'Order is now delivering',id)
+ }
+ return getDeliveryCard(q,owner,id)
+}
+export async function getDeliveryCard(q:Query,owner:string,id:string){
+ const seller=await activeSeller(q,owner)
+ const o=await one(q,`select o.*,i.product_id,i.product_name,i.qty,i.price,i.cost from customer_orders o join customer_order_items i on i.order_id=o.id where o.id=$1 and o.owner_id=$2`,[id,owner])
+ check(o,'Order unavailable.',404)
+ const items=seller.role==='ADMIN'
+  ?await rows(q,`select i.id,i.secret,p.name from inventory_items i join products p on p.id=i.product_id where i.customer_order=$1 order by i.created_at,i.id`,[id])
+  :await rows(q,`select i.id,i.secret,p.name from reseller_inventory r join inventory_items i on i.id=r.item_id join products p on p.id=i.product_id where r.owner_id=$1 and r.customer_order=$2 order by i.created_at,i.id`,[owner,id])
+ let instructions=o.instructions||''
+ if(!instructions){
+  const saved=await one(q,'select instructions from reseller_instructions where owner_id=$1 and product_id=$2',[owner,o.product_id])
+  instructions=saved?.instructions||''
+ }
+ return {
+  id:o.id,
+  order_number:o.order_number,
+  status:o.status,
+  buyer:o.buyer,
+  product_name:o.product_name,
+  qty:o.qty,
+  codes:items.map((item,idx)=>item.secret||`${item.name} #${idx+1}`),
+  instructions,
+  notes:o.notes||'',
+  vouch_url:o.vouch_url||'',
+ }
+}
 export async function customerStatus(q:Query,owner:string,id:string,status:'Paid'|'Completed'|'Cancelled',ref:string){
- await active(q,owner,'RESELLER')
+ const seller=await activeSeller(q,owner)
  const o=await one(q,'select * from customer_orders where id=$1 and owner_id=$2 for update',[id,owner]);check(o,'Order unavailable.',404)
  if(o.status===status)return
  if(status==='Paid'){if(o.method==='Cash'&&!ref)ref='CASH-'+id;check(ref.trim().length>0,'Enter the payment reference before marking this order paid.')}
- check(status==='Completed'?o.status==='Paid':o.status==='Pending','This transition is unavailable.',409)
+ const canCancel=['Pending','Waiting for Payment'].includes(o.status)
+ const canPay=['Pending','Waiting for Payment'].includes(o.status)
+ const canComplete=['Paid','Delivering'].includes(o.status)
+ check(status==='Completed'?canComplete:status==='Paid'?canPay:canCancel,'This transition is unavailable.',409)
  await q.query('update customer_orders set status=$2,reference=coalesce(nullif($3,\'\'),reference) where id=$1',[id,status,ref])
- if(status==='Cancelled')await q.query("update reseller_inventory set state='Available',customer_order=null where customer_order=$1",[id])
+ if(status==='Cancelled'){
+  if(seller.role==='ADMIN')await q.query("update inventory_items set state='Available',customer_order=null where customer_order=$1",[id])
+  else await q.query("update reseller_inventory set state='Available',customer_order=null where customer_order=$1",[id])
+ }
  if(status==='Completed'){
- await q.query("update reseller_inventory set state='Sold' where customer_order=$1",[id])
- await q.query('insert into transactions(owner_id,customer_id,revenue,cost) select $1,$2,$3,cost from customer_order_items where order_id=$2',[owner,id,o.total])
- await notify(q,owner,'Customer order completed',id)
+  if(seller.role==='ADMIN')await q.query("update inventory_items set state='Sold' where customer_order=$1",[id])
+  else await q.query("update reseller_inventory set state='Sold' where customer_order=$1",[id])
+  await q.query('insert into transactions(owner_id,customer_id,revenue,cost) select $1,$2,$3,cost from customer_order_items where order_id=$2 on conflict(customer_id) do nothing',[owner,id,o.total])
+  await notify(q,owner,'Customer order completed',id)
+  if(o.customer_id)await notify(q,o.customer_id,'Order completed',id)
  }
 }
+export async function shopOrder(q:Query,customerId:string,input:unknown){
+ const d=shopOrderSchema.parse(input)
+ const buyer=await active(q,customerId,'CUSTOMER')
+ const seller=await active(q,d.reseller,'RESELLER')
+ const previous=await one(q,'select * from customer_orders where customer_id=$1 and request_id=$2',[customerId,d.request])
+ if(previous)return previous
+ const stock=await rows(q,`select r.item_id,r.price,p.name from reseller_inventory r join inventory_items i on i.id=r.item_id join products p on i.product_id=p.id where r.owner_id=$1 and p.id=$2 and r.state='Available' order by i.created_at,i.id limit $3 for update of r skip locked`,[seller.id,d.product,d.qty])
+ check(stock.length===d.qty,'Insufficient stock from this reseller.',409)
+ const unitPrice=Number(stock[0].price)
+ const total=unitPrice*d.qty
+ const ps=await one(q,'select instructions from payment_settings where owner_id=$1',[seller.id])
+ const o=await one(q,'insert into customer_orders(owner_id,customer_id,buyer,total,discount,method,instructions,notes,request_id) values($1,$2,$3,$4,0,$5,$6,$7,$8) returning *',[seller.id,customerId,buyer.name,total,d.method,ps?.instructions||'',d.notes,d.request])
+ await q.query('insert into customer_order_items values($1,$2,$3,$4,$5,$6)',[o.id,d.product,stock[0].name,d.qty,unitPrice,stock.reduce((n,r)=>n+Number(r.price),0)])
+ await q.query("update reseller_inventory set state='Reserved',customer_order=$1 where item_id=any($2::uuid[])",[o.id,stock.map(r=>r.item_id)])
+ await notify(q,seller.id,'New customer shop order',o.id+' · '+buyer.name)
+ return o
+}
+export async function shopOrderPay(q:Query,customerId:string,id:string,reference:string){
+ await active(q,customerId,'CUSTOMER')
+ const ref=reference.trim()
+ check(ref.length>=4,'Enter a valid payment reference (at least 4 characters).')
+ const o=await one(q,'select * from customer_orders where id=$1 and customer_id=$2 for update',[id,customerId])
+ check(o,'Order unavailable.',404)
+ check(o.status==='Pending','Only pending orders can receive a payment reference.',409)
+ await q.query('update customer_orders set reference=$2 where id=$1',[id,ref.toUpperCase()])
+ await notify(q,o.owner_id,'Customer submitted payment reference',id+' · '+ref.toUpperCase())
+}
+export async function shopOrderCancel(q:Query,customerId:string,id:string){
+ await active(q,customerId,'CUSTOMER')
+ const o=await one(q,'select * from customer_orders where id=$1 and customer_id=$2 for update',[id,customerId])
+ check(o,'Order unavailable.',404)
+ check(o.status==='Pending','Only pending orders can be cancelled.',409)
+ await q.query("update customer_orders set status='Cancelled' where id=$1",[id])
+ await q.query("update reseller_inventory set state='Available',customer_order=null where customer_order=$1",[id])
+ await notify(q,o.owner_id,'Customer cancelled order',id)
+}
 export async function saveProduct(q:Query,input:unknown){
- const d=productSchema.parse(input);const raw=d.raw.split(/\r?\n/).map(v=>v.trim()).filter(Boolean)
- check(!raw.length||raw.length===d.qty,'Enter one stock code per unit.')
- check(new Set(raw).size===raw.length,'Duplicate stock codes in this batch.')
+ const d=productSchema.parse(input)
+ check(d.minUnits<=d.maxUnits,'Minimum units cannot exceed maximum units.')
+ let raw:string[]=[]
+ let finalQty=d.qty
+ if(d.formatCredentials&&d.raw.trim().length>0){
+  const parsed=parseCredentialCodes(d.raw)
+  check(parsed.invalid.length===0,`Invalid credential line(s) found (${parsed.invalid.length}). Expected USER : PASS format.`)
+  check(parsed.entries.length>0,'Paste at least one valid USER : PASS stock code.')
+  check(parsed.duplicates===0,'Duplicate stock codes in this batch.')
+  raw=parsed.entries
+  finalQty=parsed.entries.length
+ }else{
+  raw=d.raw.split(/\r?\n/).map(v=>v.trim()).filter(Boolean)
+  check(!raw.length||raw.length===d.qty,'Enter one stock code per unit.')
+  check(new Set(raw).size===raw.length,'Duplicate stock codes in this batch.')
+ }
  const tags=[]
  for(const [table,name] of [['games',d.game],['categories',d.category],['subtypes',d.subtype]]){
  tags.push((await one(q,`insert into ${table}(name) values($1) on conflict(name) do update set name=excluded.name returning id`,[name])).id)
  }
- const values=[d.name,...tags,d.description,d.cost,d.price,d.threshold]
- const p=d.id?await one(q,'update products set name=$1,game_id=$2,category_id=$3,subtype_id=$4,description=$5,cost=$6,price=$7,threshold=$8 where id=$9 returning id',[...values,d.id]):await one(q,'insert into products(name,game_id,category_id,subtype_id,description,cost,price,threshold) values($1,$2,$3,$4,$5,$6,$7,$8) returning id',values)
+ const values=[d.name,...tags,d.description,d.cost,d.price,d.threshold,d.minUnits,d.maxUnits]
+ const p=d.id?await one(q,'update products set name=$1,game_id=$2,category_id=$3,subtype_id=$4,description=$5,cost=$6,price=$7,threshold=$8,min_units=$9,max_units=$10 where id=$11 returning id',[...values,d.id]):await one(q,'insert into products(name,game_id,category_id,subtype_id,description,cost,price,threshold,min_units,max_units) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id',values)
  check(p,'Product unavailable.')
- if(d.qty){
+ if(finalQty){
  if(raw.length)await q.query('insert into inventory_items(product_id,secret,cost) select $1,code,$2 from unnest($3::text[]) code',[p.id,d.cost,raw])
- else await q.query('insert into inventory_items(product_id,cost) select $1,$2 from generate_series(1,$3::int)',[p.id,d.cost,d.qty])
+ else await q.query('insert into inventory_items(product_id,cost) select $1,$2 from generate_series(1,$3::int)',[p.id,d.cost,finalQty])
  await q.query("insert into notifications(owner_id,title,body) select id,'New stock available',$1 from profiles where role='RESELLER' and not suspended",[d.name])
  }
  return p

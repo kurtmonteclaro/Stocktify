@@ -1,22 +1,63 @@
-import {database,rows,one,sample} from './db'
+import {database,rows,one} from './db'
 import {expire} from './commerce'
+
 export async function snapshot(u:any){
- const db=await database(),admin=u.role==='ADMIN'
+ const db=await database(),admin=u.role==='ADMIN',customer=u.role==='CUSTOMER'
  await db.tx(expire)
- const [products,orders,customers,resellers,stock,notifications,settings,merchant,sheet,pricing]=await Promise.all([
- rows(db,`select p.id,p.name,p.description,p.archived,p.threshold,g.name game,c.name category,s.name subtype,coalesce(r.price,p.price) price,${admin?'p.cost,':''}
- count(i.id) filter(where state='Available')::int available,${admin?"count(i.id) filter(where state='Reserved')::int reserved,count(i.id) filter(where state='Sold')::int sold,coalesce(sum(i.cost) filter(where state<>'Sold'),0)::float8 capital,":''}p.created_at
- from products p join games g on g.id=p.game_id join categories c on c.id=p.category_id join subtypes s on s.id=p.subtype_id left join reseller_pricing r on r.product_id=p.id and r.owner_id=$1 left join inventory_items i on i.product_id=p.id
- where ${admin?'true':'not p.archived'} group by p.id,g.name,c.name,s.name,r.price order by p.name`,[u.id]),
- rows(db,`select o.id,o.owner_id,f.name buyer,o.total::float8 total,o.method,o.status,o.expires_at,o.created_at,i.qty,i.price,i.product_id,i.product_name,0 discount,t.revenue::float8 net_revenue,t.id is not null delivered,p.status payment_status,coalesce(p.reference,p.provider_id) reference,p.paid_at,p.proof is not null has_proof,${admin?'i.cost::float8':'o.total::float8'} cost,'Purchase' kind from purchase_orders o join purchase_order_items i on i.order_id=o.id join payments p on p.order_id=o.id join profiles f on f.id=o.owner_id left join transactions t on t.purchase_id=o.id ${admin?'':'where o.owner_id=$1'} order by o.created_at desc`,admin?[]:[u.id]),
- admin?[]:rows(db,`select o.*,o.total::float8 total,i.product_name,i.product_id,i.price,i.qty,i.cost::float8 cost,'Customer' kind,case when status in ('Paid','Completed') then 'Paid' else status end payment_status from customer_orders o join customer_order_items i on i.order_id=o.id where o.owner_id=$1 order by created_at desc`,[u.id]),
- admin?rows(db,"select id,name,email,created_at,suspended from profiles where role='RESELLER' order by name"):[],
- admin?[]:rows(db,`select r.item_id id,r.state,r.price,r.order_id,r.customer_order,i.product_id,p.name product_name from reseller_inventory r join inventory_items i on i.id=r.item_id join products p on p.id=i.product_id where r.owner_id=$1 order by i.created_at,i.id`,[u.id]),
- rows(db,'select * from notifications where owner_id=$1 order by created_at desc',[u.id]),
- one(db,'select * from payment_settings where owner_id=$1',[u.id]),
- one(db,"select s.*,p.name merchant_name from payment_settings s join profiles p on p.id=s.owner_id where role='ADMIN' and enabled"),
- one(db,'select email,sheet_id,synced_at from google_sheet_connections where owner_id=$1',[u.id]),
- admin?rows(db,'select * from reseller_pricing'):[]
+
+ if(customer){
+  const [shopListings,orders,notifications]=await Promise.all([
+   rows(db,`select r.owner_id reseller_id, coalesce(nullif(f.store_name,''),f.name) reseller_name, f.payment_qr_url,
+    p.id product_id, p.name product_name, p.description, g.name game, c.name category,
+    min(r.price)::int price, count(r.item_id)::int available,
+    coalesce(ps.enabled,false) qr_enabled,
+    coalesce(ps.gcash_name,'') gcash_name, coalesce(ps.gcash_number,'') gcash_number, coalesce(ps.gcash_qr,'')<>'' has_gcash_qr,
+    coalesce(ps.bank_name,'') bank_name, coalesce(ps.bank_account,'') bank_account, coalesce(ps.bank_number,'') bank_number, coalesce(ps.bank_qr,'')<>'' has_bank_qr,
+    coalesce(ps.instructions,'') instructions
+    from reseller_inventory r
+    join inventory_items i on i.id=r.item_id
+    join products p on p.id=i.product_id
+    join games g on g.id=p.game_id
+    join categories c on c.id=p.category_id
+    join profiles f on f.id=r.owner_id
+    left join payment_settings ps on ps.owner_id=r.owner_id
+    where r.state='Available' and f.role='RESELLER' and not f.suspended
+    group by r.owner_id, f.store_name, f.name, f.payment_qr_url, p.id, g.name, c.name, ps.enabled, ps.gcash_name, ps.gcash_number, ps.gcash_qr, ps.bank_name, ps.bank_account, ps.bank_number, ps.bank_qr, ps.instructions
+    having count(r.item_id)>0
+    order by p.name, reseller_name`),
+   rows(db,`select o.*, o.total::float8 total, o.owner_id reseller_id, coalesce(nullif(f.store_name,''),f.name) seller_name,
+    i.product_name, i.product_id, i.price, i.qty, 'Shop' kind,
+    case when o.status in ('Paid','Completed') then 'Paid' else o.status end payment_status,
+    coalesce(ps.gcash_name,'') gcash_name, coalesce(ps.gcash_number,'') gcash_number, coalesce(ps.gcash_qr,'')<>'' has_gcash_qr,
+    coalesce(ps.bank_name,'') bank_name, coalesce(ps.bank_account,'') bank_account, coalesce(ps.bank_number,'') bank_number, coalesce(ps.bank_qr,'')<>'' has_bank_qr,
+    f.payment_qr_url
+    from customer_orders o
+    join customer_order_items i on i.order_id=o.id
+    join profiles f on f.id=o.owner_id
+    left join payment_settings ps on ps.owner_id=o.owner_id
+    where o.customer_id=$1 order by o.created_at desc`,[u.id]),
+   rows(db,'select * from notifications where owner_id=$1 order by created_at desc',[u.id]),
+  ])
+  return JSON.parse(JSON.stringify({user:u,paymongoEnabled:false,products:[],shopListings,orders,resellers:[],stock:[],notifications,settings:{},merchant:{},sheet:null,pricing:[],merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
+ }
+
+ const [products,orders,customers,resellers,stock,notifications,settings,merchant,sheet,pricing,qrChannels,merchantQrChannels,instructions]=await Promise.all([
+  rows(db,`select p.id,p.name,p.description,p.archived,p.threshold,p.min_units,p.max_units,g.name game,c.name category,s.name subtype,coalesce(r.price,p.price) price,${admin?'p.cost,':''}
+   count(i.id) filter(where state='Available')::int available,${admin?"count(i.id) filter(where state='Reserved')::int reserved,count(i.id) filter(where state='Sold')::int sold,coalesce(sum(i.cost) filter(where state<>'Sold'),0)::float8 capital,":''}p.created_at
+   from products p join games g on g.id=p.game_id join categories c on c.id=p.category_id join subtypes s on s.id=p.subtype_id left join reseller_pricing r on r.product_id=p.id and r.owner_id=$1 left join inventory_items i on i.product_id=p.id
+   where ${admin?'true':'not p.archived'} group by p.id,g.name,c.name,s.name,r.price having ${admin?'true':"count(i.id) filter(where state='Available')>0"} order by p.name`,[u.id]),
+  rows(db,`select o.id,o.owner_id,f.name buyer,o.total::float8 total,o.method,o.status,o.notes,o.expires_at,o.created_at,i.qty,i.price,i.product_id,i.product_name,0 discount,t.revenue::float8 net_revenue,t.id is not null delivered,p.status payment_status,coalesce(p.reference,p.provider_id) reference,p.paid_at,p.proof is not null has_proof,${admin?'i.cost::float8':'o.total::float8'} cost,'Purchase' kind from purchase_orders o join purchase_order_items i on i.order_id=o.id join payments p on p.order_id=o.id join profiles f on f.id=o.owner_id left join transactions t on t.purchase_id=o.id ${admin?'':'where o.owner_id=$1'} order by o.created_at desc`,admin?[]:[u.id]),
+  rows(db,`select o.*,o.total::float8 total,i.product_name,i.product_id,i.price,i.qty,i.cost::float8 cost,'Customer' kind,case when status in ('Paid','Delivering','Completed') then 'Paid' else status end payment_status from customer_orders o join customer_order_items i on i.order_id=o.id where o.owner_id=$1 order by created_at desc`,[u.id]),
+  admin?rows(db,"select id,name,email,store_name,created_at,suspended from profiles where role='RESELLER' order by name"):[],
+  admin?[]:rows(db,`select r.item_id id,r.state,r.price,r.order_id,r.customer_order,i.product_id,p.name product_name,g.name game,c.name category,s.name subtype from reseller_inventory r join inventory_items i on i.id=r.item_id join products p on p.id=i.product_id join games g on g.id=p.game_id join categories c on c.id=p.category_id join subtypes s on s.id=p.subtype_id where r.owner_id=$1 order by g.name,c.name,s.name,p.name,i.created_at,i.id`,[u.id]),
+  rows(db,'select * from notifications where owner_id=$1 order by created_at desc',[u.id]),
+  one(db,'select * from payment_settings where owner_id=$1',[u.id]),
+  one(db,"select s.*,p.name merchant_name from payment_settings s join profiles p on p.id=s.owner_id where role='ADMIN' and enabled"),
+  one(db,'select email,sheet_id,synced_at from google_sheet_connections where owner_id=$1',[u.id]),
+  admin?rows(db,'select * from reseller_pricing'):[],
+  rows(db,'select * from payment_qr_channels where owner_id=$1 order by slot,created_at',[u.id]),
+  admin?[]:rows(db,"select c.* from payment_qr_channels c join profiles p on p.id=c.owner_id where p.role='ADMIN' and c.enabled order by c.slot,c.created_at"),
+  rows(db,'select product_id,instructions,updated_at from reseller_instructions where owner_id=$1',[u.id])
  ])
- return JSON.parse(JSON.stringify({user:u,sample,products,orders:[...orders,...customers].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)),resellers,stock,notifications,settings:settings||{},merchant:merchant||{},sheet:sheet||null,pricing,merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
+ return JSON.parse(JSON.stringify({user:u,paymongoEnabled:Boolean(process.env.PAYMONGO_SECRET_KEY),products,shopListings:[],orders:[...orders,...customers].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)),resellers,stock,notifications,settings:settings||{},merchant:merchant||{},sheet:sheet||null,pricing,qrChannels,merchantQrChannels,instructions,merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
 }

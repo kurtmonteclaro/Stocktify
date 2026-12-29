@@ -1,6 +1,6 @@
 'use client'
-import {useState} from 'react'
-import {ArrowRight,ChartNoAxesColumnIncreasing,Download,ExternalLink,FileSpreadsheet,Link2,Settings2,ShieldCheck,UserRound} from 'lucide-react'
+import {useEffect,useState} from 'react'
+import {ArrowRight,ChartNoAxesColumnIncreasing,Download,ExternalLink,FileSpreadsheet,Link2,Plus,QrCode,Settings2,ShieldCheck,Trash2,UserRound} from 'lucide-react'
 import {type Ctx,type Row,Field,SearchBox,SectionTitle,Status,Empty,csv,date,php,upload} from './shared'
 import {Dialog} from './ui/dialog'
 import {Button} from './ui/button'
@@ -8,13 +8,120 @@ import {Form,Run,val,cents} from './forms'
 import {Orders} from './orders'
 import {Mfa} from './account'
 import {browser} from '@/lib/browser'
-export function Settings(ctx:Ctx&{showSheet?:boolean}){const {d,act}=ctx,[sheet,S]=useState(!!ctx.showSheet),admin=d.user.role==='ADMIN',s=d.settings
- return <><SectionTitle title="Settings" subtitle="Manage your account, payment channels, and integrations."/><div className="settingsgrid"><section className="panel formpanel"><h2><UserRound/>Account details</h2><div className="kv"><span>Role</span><span className="rolebadge"><ShieldCheck size={12}/>{admin?'Administrator':'Reseller'}</span></div><div className="kv"><span>Email</span><b>{d.user.email}</b></div><Form label="Save name" run={async f=>{await act('name',{name:val(f,'name')},'Name updated')}}><Field label="Display name" wide><input name="name" required defaultValue={d.user.name}/></Field></Form>{!d.sample&&<><Mfa/><Run run={async()=>{const {error}=await browser().auth.signOut();if(error)throw error;location.assign('/account')}}>Sign out</Run></>}{d.sample&&<p className="notice">Sample workspace. Connect Supabase to use registered accounts and provider integrations.</p>}
- {!admin&&<Button onClick={()=>S(true)}><FileSpreadsheet size={16}/>My Google Sheet &amp; account</Button>}</section>
- <section className="panel formpanel"><h2><Settings2/>{admin?'Merchant payment settings':'Customer payment channels'}</h2><p>{admin?'Official receiving accounts for manual stock purchases.':'Your receiving accounts for customer purchase orders.'}</p><Form run={async f=>{const input:Row={enabled:f.get('enabled')==='on'};for(const k of ['gcash_name','gcash_number','bank_name','bank_account','bank_number','instructions'])input[k]=val(f,k)
+
+const ADMIN_PRESET_CHANNELS=['GCash','Maya','MariBank','Metrobank'] as const
+
+function QrChannelsManager({d,act,admin}:{d:Ctx['d'],act:Ctx['act'],admin:boolean}){
+ const channels=d.qrChannels||[]
+ const [urls,setUrls]=useState<Record<string,string>>({})
+ const [adding,setAdding]=useState(false)
+ const [editing,setEditing]=useState<Row|null>(null)
+
+ useEffect(()=>{
+  let live=true
+  async function load(){
+   const next:Record<string,string>={}
+   for(const ch of channels){
+    if(ch.qr_path){
+     const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'qrChannelUrl',input:{id:ch.id}})})
+     if(r.ok){const data=await r.json();next[ch.id]=data.url}
+    }
+   }
+   if(live)setUrls(next)
+  }
+  load().catch(()=>{})
+  return()=>{live=false}
+ },[channels])
+
+ const nextSlot=channels.length+1
+
+ return <section className="panel formpanel" style={{gridColumn:'1 / -1',maxWidth:'none'}}>
+  <div className="receiptbrand" style={{marginBottom:12}}>
+   <div>
+    <h2><QrCode/>{admin?'Admin payment QR channels (GCash, Maya, MariBank, Metrobank)':'Saved customer payment QRs (QR 1, QR 2, QR 3…)'}</h2>
+    <p>{admin?'Upload official Admin QR codes shown to resellers during Buying Stock checkout.':'Add and label your own payment QR codes (e.g., GCash, Maya, MariBank, Metrobank) for Customer Purchase Orders.'}</p>
+   </div>
+   <Button variant="default" size="sm" onClick={()=>{setEditing(null);setAdding(true)}}><Plus size={14}/>Add QR channel</Button>
+  </div>
+
+  {admin&&<div className="actionbar" style={{margin:'0 0 14px'}}>
+   {ADMIN_PRESET_CHANNELS.map((preset,idx)=>{
+    const exists=channels.find(c=>c.label.toLowerCase()===preset.toLowerCase())
+    return <Button key={preset} size="sm" variant={exists?'outline':'default'} onClick={()=>{setEditing(exists||{slot:idx+1,label:preset,account_name:'',account_number:'',qr_path:'',instructions:'',enabled:true});setAdding(true)}}>{exists?'Edit ':'Set up '}{preset}</Button>
+   })}
+  </div>}
+
+  {channels.length>0?<div className="cataloggrid" style={{padding:'6px 0 0'}}>
+   {channels.map((ch,idx)=><div className="catalogcard" key={ch.id}>
+    <div className="receiptbrand">
+     <div>
+      <small>{admin?ch.label:`QR ${ch.slot||idx+1}`}</small>
+      <b style={{display:'block',fontSize:14}}>{ch.label}</b>
+     </div>
+     <Status value={ch.enabled?'Active':'Inactive'}/>
+    </div>
+    {urls[ch.id]?<img className="qrpreview" style={{margin:'4px auto'}} src={urls[ch.id]} alt={ch.label+' QR'}/>:<div className="notice" style={{margin:0}}>No QR image uploaded yet.</div>}
+    <small>{[ch.account_name,ch.account_number].filter(Boolean).join(' · ')||'No account details'}</small>
+    <div className="actionbar" style={{marginTop:'auto'}}>
+     <Button size="sm" onClick={()=>{setEditing(ch);setAdding(true)}}>Edit</Button>
+     <Run run={()=>act('deleteQrChannel',{id:ch.id},'QR channel removed')}><Trash2 size={13}/>Remove</Run>
+    </div>
+   </div>)}
+  </div>:<Empty>{admin?'Configure GCash, Maya, MariBank, or Metrobank QR codes above so resellers can pay during stock checkout.':'No saved QR codes yet. Add QR 1, QR 2, or QR 3 with your preferred labels.'}</Empty>}
+
+  {adding&&<Dialog title={editing?.id?`Edit ${editing.label} QR`:'Add payment QR channel'} close={()=>{setAdding(false);setEditing(null)}}>
+   <Form label="Save QR channel" run={async f=>{
+    const file=f.get('qr_file') as File
+    const qr_path=file?.size?await upload(file,'qr'):(editing?.qr_path||'')
+    await act('saveQrChannel',{
+     ...(editing?.id?{id:editing.id}:{}),
+     slot:Number(val(f,'slot')||nextSlot),
+     label:val(f,'label'),
+     account_name:val(f,'account_name'),
+     account_number:val(f,'account_number'),
+     qr_path,
+     instructions:val(f,'instructions'),
+     enabled:f.get('enabled')==='on',
+    },'QR channel saved')
+    setAdding(false);setEditing(null)
+   }}>
+    <Field label={admin?'Channel label (GCash, Maya, MariBank, Metrobank)':'QR label (e.g. GCash, Maya, MariBank, Metrobank)'}><input name="label" required defaultValue={editing?.label||''} list="qr-label-presets" placeholder="e.g. GCash"/><datalist id="qr-label-presets">{ADMIN_PRESET_CHANNELS.map(p=><option key={p} value={p}/>)}</datalist></Field>
+    <Field label="Slot number (QR #)"><input type="number" name="slot" min="1" max="20" defaultValue={editing?.slot||nextSlot} required/></Field>
+    <Field label="Account name"><input name="account_name" defaultValue={editing?.account_name||''} placeholder="Account holder name"/></Field>
+    <Field label="Account / mobile number"><input name="account_number" defaultValue={editing?.account_number||''} placeholder="09xx / account number"/></Field>
+    <Field label={'QR code image'+(editing?.qr_path?' · uploaded':'')} wide><input type="file" name="qr_file" accept="image/png,image/jpeg,image/webp"/></Field>
+    <Field label="Payment note / instructions" wide><textarea name="instructions" rows={2} defaultValue={editing?.instructions||''}/></Field>
+    <label className="check wide"><input type="checkbox" name="enabled" defaultChecked={editing?.enabled??true}/>Active for checkout</label>
+   </Form>
+  </Dialog>}
+ </section>
+}
+
+export function Settings(ctx:Ctx&{showSheet?:boolean}){const {d,act}=ctx,[sheet,S]=useState(!!ctx.showSheet),admin=d.user.role==='ADMIN',isReseller=d.user.role==='RESELLER',isCustomer=d.user.role==='CUSTOMER',s=d.settings,[previews,setPreviews]=useState<{gcash?:string,bank?:string}>({})
+ useEffect(()=>{
+  if(isCustomer)return
+  let live=true
+  async function load(){
+   const next:{gcash?:string,bank?:string}={}
+   for(const t of ['gcash','bank'] as const){
+    if(s[t+'_qr']){
+     const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'qr',input:{recipient:'self',type:t}})})
+     if(r.ok){const data=await r.json();next[t]=data.url}
+    }
+   }
+   if(live)setPreviews(next)
+  }
+  load().catch(()=>{})
+  return()=>{live=false}
+ },[isCustomer,s.gcash_qr,s.bank_qr])
+ return <><SectionTitle title="Settings" subtitle={isCustomer?'Manage your customer profile and account details.':'Manage your account, labeled QR channels, and integrations.'}/><div className="settingsgrid"><section className="panel formpanel"><h2><UserRound/>Account details</h2><div className="kv"><span>Role</span><span className="rolebadge"><ShieldCheck size={12}/>{admin?'Administrator':isCustomer?'Customer':'Reseller'}</span></div><div className="kv"><span>Email</span><b>{d.user.email}</b></div><Form label="Save profile" run={async f=>{await act('name',{name:val(f,'name'),...(!isCustomer?{vouchUrl:val(f,'vouchUrl')}:{}),...(isReseller?{storeName:val(f,'storeName'),paymentQrUrl:val(f,'paymentQrUrl')}:{})},'Profile updated')}}><Field label="Display name" wide><input name="name" required defaultValue={d.user.name}/></Field>{isReseller&&<Field label="Store name" wide><input name="storeName" maxLength={120} defaultValue={d.user.store_name||''} placeholder="Your public reseller store name"/></Field>}{!isCustomer&&<Field label="Default Link for Vouch (auto-fills Customer PO)" wide><input type="url" name="vouchUrl" maxLength={500} defaultValue={d.user.vouch_url||''} placeholder="https://facebook.com/... or https://vouch..."/></Field>}{isReseller&&<Field label="Fallback payment QR URL (optional)" wide><input type="url" name="paymentQrUrl" maxLength={500} defaultValue={d.user.payment_qr_url||''} placeholder="https://..."/></Field>}</Form>{Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL)&&<Mfa/>}<Run run={async()=>{await fetch('/api/auth/logout',{method:'POST'});location.assign('/login')}}>Sign out</Run>
+ {isReseller&&<Button onClick={()=>S(true)}><FileSpreadsheet size={16}/>My Google Sheet &amp; account</Button>}</section>
+ {!isCustomer&&<section className="panel formpanel"><h2><Settings2/>{admin?'Legacy merchant payment settings':'Legacy customer payment channels'}</h2><p>{admin?'Default receiving accounts & instructions.':'Default receiving accounts & instructions.'}</p><Form run={async f=>{const input:Row={enabled:f.get('enabled')==='on'};for(const k of ['gcash_name','gcash_number','bank_name','bank_account','bank_number','instructions'])input[k]=val(f,k)
  for(const k of ['gcash_qr','bank_qr']){const file=f.get(k) as File;input[k]=file?.size?await upload(file,'qr'):s[k]||''}await act('settings',input,'Payment settings saved')}}>
- <label className="check wide"><input name="enabled" type="checkbox" defaultChecked={s.enabled}/>Enable {admin?'manual payments':'customer payment details'}</label>
- {([['gcash_name','GCash account name'],['gcash_number','GCash mobile number'],['gcash_qr','Official GCash QR'],['bank_name','Bank name'],['bank_account','Bank account name'],['bank_number','Bank account number'],['bank_qr','Official bank QR']] as const).map(([k,l])=><Field key={k} label={l+(k.endsWith('qr')&&s[k]?' · uploaded':'')} wide={k.endsWith('qr')}>{k.endsWith('qr')?<input type="file" name={k} accept="image/png,image/jpeg,image/webp"/>:<input name={k} defaultValue={s[k]||''}/>}</Field>)}<Field label="Payment instructions" wide><textarea name="instructions" defaultValue={s.instructions}/></Field></Form></section></div>
+ <label className="check wide"><input name="enabled" type="checkbox" defaultChecked={s.enabled}/>Enable {admin?'manual QR payments for resellers':'my customer payment QR at checkout'}</label>
+ {([['gcash_name','GCash account name'],['gcash_number','GCash mobile number'],['gcash_qr','Official GCash QR'],['bank_name','Bank name'],['bank_account','Bank account name'],['bank_number','Bank account number'],['bank_qr','Official bank QR']] as const).map(([k,l])=><Field key={k} label={l+(k.endsWith('qr')&&s[k]?' · uploaded':'')} wide={k.endsWith('qr')}>{k.endsWith('qr')?<><input type="file" name={k} accept="image/png,image/jpeg,image/webp"/>{previews[k==='gcash_qr'?'gcash':'bank']&&<img className="qrpreview" src={previews[k==='gcash_qr'?'gcash':'bank']} alt={l+' preview'}/>}</>:<input name={k} defaultValue={s[k]||''}/>}</Field>)}<Field label="Payment instructions" wide><textarea name="instructions" defaultValue={s.instructions}/></Field></Form></section>}
+ {!isCustomer&&<QrChannelsManager d={d} act={act} admin={admin}/>}
+ </div>
  {sheet&&<Dialog title="My Google Sheet & account" close={()=>S(false)}><div className="kv"><span>Reseller</span><b>{d.user.name}</b></div><div className="kv"><span>Google email</span><b>{d.sheet?.email||'Awaiting connection'}</b></div><p>Sync inventory, orders, revenue, expenses, and profit to a private spreadsheet.</p><div className="actionbar"><a className="btn outline" href="/api/sheets/connect"><Link2 size={14}/>{d.sheet?'Reconnect Google account':'Continue with Google · Connect sheet'}</a>{d.sheet&&<><a className="btn outline" href={'https://docs.google.com/spreadsheets/d/'+d.sheet.sheet_id} target="_blank" rel="noreferrer">Open my sheet <ExternalLink size={14}/></a><Run primary run={()=>act('sync',{},'Spreadsheet synced')}>Sync now</Run></>}</div></Dialog>}</>
 }
 export function Resellers(ctx:Ctx){const {d,act}=ctx,[search,S]=useState(''),[id,I]=useState('');const list=d.resellers.map(r=>({...r,spend:d.orders.filter(o=>o.owner_id===r.id&&o.delivered).reduce((n,o)=>n+o.net_revenue,0)} as Row)).sort((a,b)=>b.spend-a.spend),r=list.find(v=>v.id===id)

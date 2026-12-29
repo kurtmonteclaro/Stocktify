@@ -1,34 +1,388 @@
 'use client'
-import {useState} from 'react'
-import {Archive,ArrowDownToLine,ArrowUpFromLine,Boxes,Copy,FileSpreadsheet,PackagePlus,Pencil,Plus,RotateCcw,Wallet,ShoppingBag,TrendingUp,CircleDollarSign} from 'lucide-react'
+import {useMemo,useState} from 'react'
+import {Archive,ArrowDownToLine,ArrowRight,ArrowUpFromLine,Boxes,Copy,FileSpreadsheet,Layers3,Lock,Package,PackagePlus,Pencil,Plus,RotateCcw,TriangleAlert,Unlock,Wallet,ShoppingBag,TrendingUp,CircleDollarSign} from 'lucide-react'
 import {type Ctx,type Row,Empty,Field,ProductIcon,SearchBox,SectionTitle,csv,php,Status} from './shared'
 import {Dialog} from './ui/dialog'
 import {Button} from './ui/button'
 import {Form,Run,val,cents} from './forms'
 import {Metric} from './dashboard'
-export function Restock(ctx:Ctx&{selected?:string}){const {d,go,act}=ctx,[sel,set]=useState(ctx.selected||'');const p=d.products.find(p=>p.id===sel)
- return <><SectionTitle title="Restock inventory" subtitle="Add digital products and receive new stock into your inventory."/><div className="tabs"><button onClick={()=>go('Inventory')}>Manage inventory</button><button className="selected">Restock</button></div><section className="panel formpanel"><h2><PackagePlus/>Stock details</h2><Field label="Product"><select value={sel} onChange={e=>set(e.target.value)}><option value="">Create a new product</option>{d.products.filter(r=>!r.archived).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></Field><ProductForm key={sel} p={p} d={d} label="Add stock" submit={async input=>{await act('product',input,'Stock added');go('Inventory')}}/></section></>
+import {CollapsibleGameGroups} from './collapsible-games'
+import {parseCredentialCodes,parseRestockInput} from '@/lib/restock'
+
+const PRESET_GAMES=['POE 2','AION 2']
+const PRESET_CATEGORIES=['Twitch Drop','Currency','Game Key','Digital Voucher']
+const PRESET_SUBTYPES=['Twitch Drop','Key','Divines','Full Pack','Standard']
+
+export function Restock(ctx:Ctx&{selected?:string}){
+ const {d,go,act}=ctx
+ const [sel,set]=useState(ctx.selected||''),[search,S]=useState(''),[resetKey,R]=useState(0)
+ const activeProducts=d.products.filter(r=>!r.archived)
+ const p=activeProducts.find(r=>r.id===sel)
+ const totalAvailable=activeProducts.reduce((n,r)=>n+Number(r.available||0),0)
+ const totalReserved=activeProducts.reduce((n,r)=>n+Number(r.reserved||0),0)
+ const totalCapital=activeProducts.reduce((n,r)=>n+Number(r.capital||0),0)
+ const lowStock=activeProducts.filter(r=>r.available<=r.threshold)
+ const overviewList=activeProducts.filter(r=>[r.name,r.game,r.category,r.subtype].join(' ').toLowerCase().includes(search.toLowerCase())).sort((a,b)=>(a.available<=a.threshold?0:1)-(b.available<=b.threshold?0:1)||a.available-b.available)
+ return <>
+  <SectionTitle title="Add stock" subtitle="Add bulk stock codes (USER : PASS) linked to Game → Category → Subtype and monitor live inventory levels.">
+   <Button onClick={()=>go('Inventory')}><Boxes size={15}/>Manage inventory</Button>
+   <Button onClick={()=>go('Orders')}>Review orders <ArrowRight size={14}/></Button>
+  </SectionTitle>
+  <div className="tabs"><button className="selected">Add stock &amp; overview</button><button onClick={()=>go('Inventory')}>Manage inventory</button></div>
+  <div className="metrics">
+   <Metric label="Available stock" value={totalAvailable.toLocaleString()} foot={'Across '+activeProducts.length+' active products'} icon={Boxes} color="var(--accent)" index={0} values={activeProducts.map(r=>r.available)}/>
+   <Metric label="Reserved stock" value={totalReserved.toLocaleString()} foot="Held for pending orders" icon={Package} color="var(--warn)" index={1} values={activeProducts.map(r=>r.reserved||0)}/>
+   <Metric label="Low-stock alerts" value={String(lowStock.length)} foot="At or below threshold" icon={TriangleAlert} color="var(--bad)" index={2} values={[]}/>
+   <Metric label="Stock capital" value={php(totalCapital)} foot="Invested in unsold units" icon={Layers3} color="var(--good)" index={3} values={[]}/>
+  </div>
+  <div className="restockgrid">
+   <section className="panel formpanel">
+    <h2><PackagePlus/>Add stock</h2>
+    <Field label="Existing product (optional — or configure Game → Category → Subtype below)">
+     <select value={sel} onChange={e=>set(e.target.value)}>
+      <option value="">Create new / match by Game → Category → Subtype</option>
+      {activeProducts.map(r=><option key={r.id} value={r.id}>{r.name} · {r.game} → {r.category} → {r.subtype} ({r.available} avail)</option>)}
+     </select>
+    </Field>
+    {p&&<div className="notice" style={{marginBottom:16}}>
+     <b>{p.name}</b> · <span className="tabular">{p.available}</span> available, <span className="tabular">{p.reserved}</span> reserved · Limits: <span className="tabular">{p.min_units||1}–{p.max_units||5000}</span> units
+    </div>}
+    <AddStockForm key={sel+'-'+resetKey} p={p} d={d} submit={async input=>{const res=await act('product',input,'Stock added to inventory');if(res?.id)set(res.id);R(k=>k+1)}}/>
+   </section>
+   <section className="panel">
+    <div className="panelheader">
+     <div><h2><Package/>Stock overview</h2><p>Grouped by Game · Click any item to restock with its locked base cost</p></div>
+     {lowStock.length>0&&<span className="countpill">{lowStock.length}</span>}
+    </div>
+    <div className="toolbar"><SearchBox value={search} set={S} placeholder="Filter stock overview…"/></div>
+    <CollapsibleGameGroups
+     items={overviewList}
+     getGame={r=>r.game}
+     getAvailable={r=>Number(r.available||0)}
+     getSubtypeKey={r=>`${r.category}::${r.subtype}`}
+     emptyText="No active products yet. Add stock on the left."
+     renderBody={group=><div className="tablewrap">
+      <table>
+       <thead><tr><th>Category → Sub-type</th><th>Available</th><th>Cost</th><th>Sell price</th><th>Status</th></tr></thead>
+       <tbody>
+        {group.items.map(r=>{
+         const isLow=r.available<=r.threshold,isSelected=r.id===sel
+         return <tr key={r.id} className={isSelected?'selectedrow':''} onClick={()=>set(r.id)}>
+          <td><button type="button" className="productcell" onClick={()=>set(r.id)}><ProductIcon name={r.name}/><span><b>{r.name}</b><small>{r.category} → {r.subtype}</small></span></button></td>
+          <td className="amount">{r.available}</td>
+          <td>{php(r.cost)}</td>
+          <td>{php(r.price)}</td>
+          <td><Status value={r.available===0?'Out of stock':isLow?'Low stock':'In Stock'}/></td>
+         </tr>
+        })}
+       </tbody>
+      </table>
+     </div>}
+    />
+   </section>
+  </div>
+ </>
 }
+
+function AddStockForm({p,d,submit}:{p?:Row,d:Ctx['d'],submit:(v:Row)=>Promise<void>}){
+ const [game,setGame]=useState(p?.game||'')
+ const [category,setCategory]=useState(p?.category||'')
+ const [subtype,setSubtype]=useState(p?.subtype||'')
+ const [name,setName]=useState(p?.name||'')
+ const [costLocked,setCostLocked]=useState(Boolean(p))
+ const [costValue,setCostValue]=useState(p?String((Number(p.cost)/100).toFixed(2)):'')
+ const [priceValue,setPriceValue]=useState(p?String((Number(p.price)/100).toFixed(2)):'')
+ const [minUnits,setMinUnits]=useState(String(p?.min_units??1))
+ const [maxUnits,setMaxUnits]=useState(String(p?.max_units??100))
+ const [rawText,setRawText]=useState('')
+ const [manualQty,setManualQty]=useState('1')
+
+ const games=useMemo(()=>[...new Set([...PRESET_GAMES,...d.products.map(r=>r.game)])],[d.products])
+ const categories=useMemo(()=>{
+  const scoped=d.products.filter(r=>!game||r.game.toLowerCase()===game.toLowerCase()).map(r=>r.category)
+  return [...new Set([...scoped,...PRESET_CATEGORIES,...d.products.map(r=>r.category)])]
+ },[d.products,game])
+ const subtypes=useMemo(()=>{
+  const scoped=d.products.filter(r=>(!game||r.game.toLowerCase()===game.toLowerCase())&&(!category||r.category.toLowerCase()===category.toLowerCase())).map(r=>r.subtype)
+  return [...new Set([...scoped,...PRESET_SUBTYPES,...d.products.map(r=>r.subtype)])]
+ },[d.products,game,category])
+
+ const parsedCreds=useMemo(()=>parseCredentialCodes(rawText),[rawText])
+ const hasPasted=rawText.trim().length>0
+
+ return <Form label="Add to Inventory" run={async f=>{
+  const minN=Number(minUnits),maxN=Number(maxUnits)
+  if(!Number.isInteger(minN)||minN<1)throw Error('Minimum units must be at least 1.')
+  if(!Number.isInteger(maxN)||maxN<minN)throw Error('Maximum units must be greater than or equal to minimum units.')
+  if(hasPasted){
+   if(parsedCreds.invalid.length>0)throw Error(`Fix or remove ${parsedCreds.invalid.length} malformed line(s). Expected USER : PASS format.`)
+   if(parsedCreds.entries.length===0)throw Error('Paste at least one valid USER : PASS stock line.')
+   if(parsedCreds.duplicates>0)throw Error(`Remove ${parsedCreds.duplicates} duplicate credential(s) before submitting.`)
+  }
+  const resolvedName=(name.trim()||[game.trim(),subtype.trim()||category.trim()].filter(Boolean).join(' – ')).slice(0,120)
+  await submit({
+   ...(p?{id:p.id}:{}),
+   name:resolvedName,
+   game:game.trim(),
+   category:category.trim(),
+   subtype:subtype.trim(),
+   description:val(f,'description'),
+   cost:Math.round(Number(costValue)*100),
+   price:Math.round(Number(priceValue)*100),
+   threshold:Number(val(f,'threshold')||10),
+   minUnits:minN,
+   maxUnits:maxN,
+   qty:hasPasted?parsedCreds.qty:Number(manualQty),
+   raw:hasPasted?rawText:'',
+   formatCredentials:hasPasted,
+  })
+ }}>
+  {/* 1. Select Game */}
+  <Field label="1. Select Game" wide>
+   <input required value={game} onChange={e=>setGame(e.target.value)} list="addstock-games" placeholder="Select or type game (e.g. POE 2, AION 2)"/>
+   <datalist id="addstock-games">{games.map(g=><option key={g} value={g}/>)}</datalist>
+  </Field>
+
+  {/* 2. Category */}
+  <Field label="2. Category">
+   <input required value={category} onChange={e=>setCategory(e.target.value)} list="addstock-categories" placeholder="e.g. Twitch Drop, Currency, Key"/>
+   <datalist id="addstock-categories">{categories.map(c=><option key={c} value={c}/>)}</datalist>
+  </Field>
+
+  {/* 3. Subtype */}
+  <Field label="3. Subtype">
+   <input required value={subtype} onChange={e=>setSubtype(e.target.value)} list="addstock-subtypes" placeholder="e.g. Twitch Drop, Key, Divines"/>
+   <datalist id="addstock-subtypes">{subtypes.map(s=><option key={s} value={s}/>)}</datalist>
+  </Field>
+
+  <Field label="Product display name (optional — auto-fills from Game & Subtype)" wide>
+   <input value={name} onChange={e=>setName(e.target.value)} placeholder={game&&subtype?`${game} – ${subtype}`:'e.g. POE 2 – Twitch Drop'}/>
+  </Field>
+
+  {/* 4. Price per Unit: Cost (Locked) + Sell Price */}
+  <div className="field">
+   <span className="fieldlabel-row">
+    <span>4a. Cost (₱){costLocked?' · Locked':''}</span>
+    {p&&<button type="button" className="locktoggle" onClick={()=>setCostLocked(v=>!v)}>
+     {costLocked?<><Unlock size={11}/>Unlock</>:<><Lock size={11}/>Lock</>}
+    </button>}
+   </span>
+   <input
+    type="number"
+    step=".01"
+    min="0"
+    required
+    readOnly={costLocked}
+    className={costLocked?'locked-input':''}
+    value={costValue}
+    onChange={e=>setCostValue(e.target.value)}
+    placeholder="0.00"
+   />
+  </div>
+
+  <Field label="4b. Sell Price (₱)">
+   <input type="number" step=".01" min="1" required value={priceValue} onChange={e=>setPriceValue(e.target.value)} placeholder="0.00"/>
+  </Field>
+
+  {/* 5. Minimum / Maximum Units */}
+  <Field label="5a. Minimum Units (per order)">
+   <input type="number" min="1" max="5000" required value={minUnits} onChange={e=>setMinUnits(e.target.value)}/>
+  </Field>
+
+  <Field label="5b. Maximum Units (per order)">
+   <input type="number" min={Math.max(1,Number(minUnits)||1)} max="5000" required value={maxUnits} onChange={e=>setMaxUnits(e.target.value)}/>
+  </Field>
+
+  {/* 6. Paste Codes ((CODE) USER : PASS) */}
+  <Field label="6. Paste Codes ((CODE) USER : PASS)" wide>
+   <textarea
+    rows={5}
+    value={rawText}
+    onChange={e=>setRawText(e.target.value)}
+    placeholder={'Paste bulk stock lines, e.g.:\n(CODE) player01 : SecretPass123\n(CODE) player02 : SecretPass456'}
+   />
+   <div className="codeparse-bar">
+    <span className="countpill">{hasPasted?`${parsedCreds.qty} ${parsedCreds.qty===1?'unit':'units'} detected`:`${manualQty} qty-based`}</span>
+    {parsedCreds.duplicates>0&&<small className="formerror">{parsedCreds.duplicates} duplicate(s) detected</small>}
+    {parsedCreds.invalid.length>0&&<small className="formerror">{parsedCreds.invalid.length} invalid line(s) skipped</small>}
+    {hasPasted&&parsedCreds.invalid.length===0&&parsedCreds.duplicates===0&&parsedCreds.qty>0&&<small className="positive">Formatted to USER : PASS · Ready to add</small>}
+   </div>
+   {hasPasted&&parsedCreds.entries.length>0&&<div className="codepreview" aria-label="Cleaned credentials preview">
+    <small>Cleaned preview ({parsedCreds.entries.length} {parsedCreds.entries.length===1?'entry':'entries'})</small>
+    <ol>
+     {parsedCreds.entries.slice(0,50).map((entry,idx)=><li key={idx}><code>{entry}</code></li>)}
+     {parsedCreds.entries.length>50&&<li><small>…and {parsedCreds.entries.length-50} more</small></li>}
+    </ol>
+   </div>}
+  </Field>
+
+  {!hasPasted&&<Field label="Quantity to add (when not pasting codes)">
+   <input type="number" min="1" max="5000" required value={manualQty} onChange={e=>setManualQty(e.target.value)}/>
+  </Field>}
+
+  <Field label="Low-stock alert threshold">
+   <input type="number" name="threshold" min="0" defaultValue={p?.threshold??10} required/>
+  </Field>
+
+  <Field label="Description (optional)" wide>
+   <textarea name="description" defaultValue={p?.description} rows={2}/>
+  </Field>
+ </Form>
+}
+
 function ProductForm({p,d,label,submit}:{p?:Row,d:Ctx['d'],label:string,submit:(v:Row)=>Promise<void>}){
- return <Form label={label} run={f=>submit({...(p?{id:p.id}:{}),name:val(f,'name'),game:val(f,'game'),category:val(f,'category'),subtype:val(f,'subtype'),description:val(f,'description'),cost:cents(f,'cost'),price:cents(f,'price'),qty:Number(val(f,'qty')),threshold:Number(val(f,'threshold')),raw:val(f,'raw')})}>
+ const [rawText,setRawText]=useState('')
+ const [qtyValue,setQtyValue]=useState(label==='Add stock'?'1':'0')
+ const parsed=useMemo(()=>parseRestockInput(rawText),[rawText])
+ function handleRawChange(next:string){
+  setRawText(next)
+  const detected=parseRestockInput(next)
+  if(detected.qty>0)setQtyValue(String(detected.qty))
+ }
+ return <Form label={label} run={f=>{
+  const finalQty=Number(qtyValue)
+  const finalRaw=parsed.mode==='quantity'?'':parsed.mode==='codes'?parsed.codes.join('\n'):val(f,'raw')
+  return submit({...(p?{id:p.id}:{}),name:val(f,'name'),game:val(f,'game'),category:val(f,'category'),subtype:val(f,'subtype'),description:val(f,'description'),cost:cents(f,'cost'),price:cents(f,'price'),minUnits:Number(val(f,'minUnits')||1),maxUnits:Number(val(f,'maxUnits')||5000),qty:finalQty,threshold:Number(val(f,'threshold')),raw:finalRaw})
+ }}>
  <Field label="Product name" wide><input required name="name" placeholder="e.g. Divine Orb" defaultValue={p?.name}/></Field>
  {['game','category','subtype'].map(k=><Field key={k} label={k[0].toUpperCase()+k.slice(1)}><input name={k} list={'list'+k} required defaultValue={p?.[k]||(k==='subtype'?'Standard':'')} placeholder={'Choose or create '+k}/><datalist id={'list'+k}>{[...new Set(d.products.map(r=>r[k]))].map(t=><option key={t} value={t}/>)}</datalist></Field>)}
  <Field label="Low-stock threshold"><input type="number" name="threshold" min="0" defaultValue={p?.threshold??10} required/></Field>
+ <Field label="Minimum units"><input type="number" name="minUnits" min="1" max="5000" defaultValue={p?.min_units??1} required/></Field>
+ <Field label="Maximum units"><input type="number" name="maxUnits" min="1" max="5000" defaultValue={p?.max_units??5000} required/></Field>
  <Field label="Capital / cost price (₱)"><input type="number" name="cost" step=".01" min="0" defaultValue={p?p.cost/100:''} required/></Field><Field label="Reseller price (₱)"><input type="number" name="price" step=".01" min="1" defaultValue={p?p.price/100:''} required/></Field>
- <Field label="Quantity to add"><input type="number" min={label==='Add stock'?1:0} max="5000" name="qty" defaultValue={label==='Add stock'?1:0} required/></Field>
- <Field label="Raw stock codes" wide><textarea name="raw" rows={3} placeholder="One authorized code per line. Leave blank for quantity-based stock."/></Field><Field label="Description" wide><textarea name="description" defaultValue={p?.description} rows={2}/></Field></Form>
+ <Field label="Quantity to add"><input type="number" min={label==='Add stock'?1:0} max="5000" name="qty" value={qtyValue} onChange={e=>setQtyValue(e.target.value)} required/></Field>
+ <Field label="Pasted product input / stock codes" wide>
+  <textarea name="raw" rows={4} value={rawText} onChange={e=>handleRawChange(e.target.value)} placeholder="Paste one stock code per line, comma-separated codes, or quantity text."/>
+  {parsed.summary&&<small className={parsed.duplicates>0?'formerror':'positive'}>{parsed.summary}</small>}
+ </Field>
+ <Field label="Description" wide><textarea name="description" defaultValue={p?.description} rows={2}/></Field></Form>
 }
-export function Inventory(ctx:Ctx){const {d,go,act}=ctx,admin=d.user.role==='ADMIN',[search,S]=useState(''),[filter,F]=useState('Active'),[game,G]=useState('All games'),[edit,E]=useState<Row|null>(null),[imp,I]=useState(false),[arch,A]=useState<Row|null>(null)
+export function Inventory(ctx:Ctx){
+ const {d,go,act}=ctx,admin=d.user.role==='ADMIN'
+ const [search,S]=useState(''),[filter,F]=useState('Active'),[game,G]=useState('All games'),[cat,C]=useState('All categories'),[sub,Sub]=useState('All subtypes')
+ const [edit,E]=useState<Row|null>(null),[instrProd,setInstrProd]=useState<Row|null>(null),[imp,I]=useState(false),[arch,A]=useState<Row|null>(null)
  if(!admin)return <ResellerInventory {...ctx}/>
- const list=d.products.filter(p=>(filter==='Archived'?p.archived:!p.archived)&&(filter!=='Low stock'||p.available<=p.threshold)&&(game==='All games'||p.game===game)&&[p.name,p.game,p.category].join(' ').toLowerCase().includes(search.toLowerCase()))
+ const instrMap=new Map<string,string>((d.instructions||[]).map((r:Row)=>[r.product_id,r.instructions||'']))
+ const games=['All games',...new Set(d.products.map(p=>p.game))]
+ const categories=['All categories',...new Set(d.products.filter(p=>game==='All games'||p.game===game).map(p=>p.category))]
+ const subtypes=['All subtypes',...new Set(d.products.filter(p=>(game==='All games'||p.game===game)&&(cat==='All categories'||p.category===cat)).map(p=>p.subtype))]
+ const list=d.products.filter(p=>(filter==='Archived'?p.archived:!p.archived)&&(filter!=='Low stock'||p.available<=p.threshold)&&(game==='All games'||p.game===game)&&(cat==='All categories'||p.category===cat)&&(sub==='All subtypes'||p.subtype===sub)&&[p.name,p.game,p.category,p.subtype].join(' ').toLowerCase().includes(search.toLowerCase()))
  function exportCSV(){csv('stockpulse-inventory.csv',list.map(p=>({id:p.id,name:p.name,game:p.game,category:p.category,subtype:p.subtype,cost:p.cost/100,price:p.price/100,threshold:p.threshold,qty:0,available:p.available,reserved:p.reserved,sold:p.sold,raw:'',description:p.description})))}
- return <><SectionTitle title="Inventory" subtitle="Manage products, pricing, and stock availability."><Button onClick={()=>I(true)}><ArrowUpFromLine size={15}/>Import CSV</Button><Button disabled={!list.length} onClick={exportCSV}><ArrowDownToLine size={15}/>Export</Button><Button variant="default" onClick={()=>go('Restock')}><Plus size={15}/>Add stock</Button></SectionTitle><div className="tabs"><button className="selected">Manage inventory</button><button onClick={()=>go('Restock')}>Restock</button></div>
- <section className="panel"><div className="toolbar"><SearchBox value={search} set={S} placeholder="Search products…"/><select aria-label="Filter game" value={game} onChange={e=>G(e.target.value)}>{['All games',...new Set(d.products.map(p=>p.game))].map(x=><option key={x}>{x}</option>)}</select><select aria-label="Inventory filter" value={filter} onChange={e=>F(e.target.value)}><option>Active</option><option>Low stock</option><option>Archived</option></select></div><div className="tablewrap"><table><thead><tr>{['Product','Cost','Reseller price','Available','Reserved','Sold','Actions'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{list.map(p=><tr key={p.id}><td><div className="productcell"><ProductIcon name={p.name}/><span><b>{p.name}</b><small>{p.game} · {p.category}</small></span></div></td><td>{php(p.cost)}</td><td>{php(p.price)}</td><td>{p.available}</td><td>{p.reserved}</td><td>{p.sold}</td><td><div className="actions"><button className="iconbtn ghost" aria-label={'Edit '+p.name} onClick={()=>E(p)}><Pencil size={15}/></button><button aria-label={p.archived?'Restore product':'Archive product'} className="iconbtn ghost" onClick={()=>A(p)}>{p.archived?<RotateCcw size={15}/>:<Archive size={15}/>}</button></div></td></tr>)}</tbody></table>{!list.length&&<Empty>No matching products.</Empty>}</div></section>
- {edit&&<Dialog title="Edit product" close={()=>E(null)}><ProductForm p={edit} d={d} label="Save product" submit={async input=>{await act('product',input,'Product saved');E(null)}}/></Dialog>}{arch&&<Dialog title={arch.archived?'Restore product':'Archive product'} close={()=>A(null)}><p>{arch.archived?'Make this product available for purchase?':'Remove this product from the reseller catalog?'} <b>{arch.name}</b></p><Run primary run={async()=>{await act('archive',{id:arch.id,archived:!arch.archived},'Product updated');A(null)}}>Confirm</Run></Dialog>}
+ return <><SectionTitle title="Manage inventory" subtitle="Filter by Game → Category → Subtype and update selling prices for unsold stock. Unit cost is locked."><Button onClick={()=>I(true)}><ArrowUpFromLine size={15}/>Import CSV</Button><Button disabled={!list.length} onClick={exportCSV}><ArrowDownToLine size={15}/>Export</Button><Button variant="default" onClick={()=>go('Restock')}><Plus size={15}/>Add stock</Button></SectionTitle><div className="tabs"><button onClick={()=>go('Restock')}>Add stock &amp; overview</button><button className="selected">Manage inventory</button></div>
+ <section className="panel"><div className="toolbar">
+  <SearchBox value={search} set={S} placeholder="Search products…"/>
+  <select aria-label="Filter game" value={game} onChange={e=>{G(e.target.value);C('All categories');Sub('All subtypes')}}>{games.map(x=><option key={x}>{x}</option>)}</select>
+  <select aria-label="Filter category" value={cat} onChange={e=>{C(e.target.value);Sub('All subtypes')}}>{categories.map(x=><option key={x}>{x}</option>)}</select>
+  <select aria-label="Filter subtype" value={sub} onChange={e=>Sub(e.target.value)}>{subtypes.map(x=><option key={x}>{x}</option>)}</select>
+  <select aria-label="Inventory filter" value={filter} onChange={e=>F(e.target.value)}><option>Active</option><option>Low stock</option><option>Archived</option></select>
+ </div>
+ <CollapsibleGameGroups
+  items={list}
+  getGame={p=>p.game}
+  getAvailable={p=>Number(p.available||0)}
+  getSubtypeKey={p=>`${p.category}::${p.subtype}`}
+  emptyText="No matching products."
+  renderBody={group=><div className="tablewrap"><table><thead><tr>{['Category → Sub-type','Cost (Locked)','Selling price','Available','Reserved','Sold','Actions'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{group.items.map(p=><tr key={p.id}><td><div className="productcell"><ProductIcon name={p.name}/><span><b>{p.name}</b><small>{p.category} → {p.subtype}</small></span></div></td><td><span style={{display:'inline-flex',alignItems:'center',gap:5}}><Lock size={12} style={{color:'var(--muted)'}}/>{php(p.cost)}</span></td><td className="amount">{php(p.price)}</td><td className="amount">{p.available}</td><td>{p.reserved}</td><td>{p.sold}</td><td><div className="actions"><Button size="sm" onClick={()=>E(p)}><Pencil size={13}/>Edit price</Button><Button size="sm" onClick={()=>setInstrProd(p)}>Instructions</Button>{p.available>0&&!p.archived&&<Button size="sm" variant="default" onClick={()=>go('Customer PO#'+p.id)}>Sell</Button>}<button aria-label={p.archived?'Restore product':'Archive product'} className="iconbtn ghost" onClick={()=>A(p)}>{p.archived?<RotateCcw size={15}/>:<Archive size={15}/>}</button></div></td></tr>)}</tbody></table></div>}
+ />
+ </section>
+ {edit&&<Dialog title="Update selling price" close={()=>E(null)}>
+  <p style={{marginBottom:12}}><b>{edit.name}</b> · {edit.game} → {edit.category} → {edit.subtype}</p>
+  <div className="notice" style={{marginBottom:14}}>Price changes apply <b>only to currently unsold/available stock</b> (<span className="tabular">{edit.available}</span> units). Previously sold orders and historical profit records are never altered.</div>
+  <Form label="Update selling price" run={async f=>{await act('updatePrice',{id:edit.id,price:cents(f,'price')},'Selling price updated for unsold stock');E(null)}}>
+   <Field label="Unit Cost (₱ · Locked)">
+    <input type="number" readOnly disabled className="locked-input" value={(Number(edit.cost)/100).toFixed(2)}/>
+    <small><Lock size={10} style={{display:'inline',verticalAlign:'-1px',marginRight:4}}/>Locked in Manage Inventory</small>
+   </Field>
+   <Field label="New Selling Price (₱)">
+    <input type="number" name="price" step=".01" min="1" defaultValue={(Number(edit.price)/100).toFixed(2)} required/>
+   </Field>
+  </Form>
+ </Dialog>}
+ {instrProd&&<Dialog title={'Default instructions · '+instrProd.name} close={()=>setInstrProd(null)}>
+  <p style={{marginBottom:12}}>Saved instructions auto-populate in your Customer PO Stage 1 &amp; Stage 3 Delivery Card.</p>
+  <InstructionEditor key={instrProd.id} productId={instrProd.id} initial={instrMap.get(instrProd.id)||''} act={async(op,input,msg)=>{await act(op,input,msg);setInstrProd(null)}}/>
+ </Dialog>}
+ {arch&&<Dialog title={arch.archived?'Restore product':'Archive product'} close={()=>A(null)}><p>{arch.archived?'Make this product available for purchase?':'Remove this product from the reseller catalog?'} <b>{arch.name}</b></p><Run primary run={async()=>{await act('archive',{id:arch.id,archived:!arch.archived},'Product updated');A(null)}}>Confirm</Run></Dialog>}
  {imp&&<Dialog title="Import inventory CSV" close={()=>I(false)}><p>Use an exported inventory file as the template. Set qty to the number of new units to receive.</p><Form label="Import products" run={async f=>{const file=f.get('file') as File;await act('import',{csv:await file.text()},'Import complete');I(false)}}><Field label="CSV file" wide><input type="file" accept=".csv" name="file" required/></Field></Form></Dialog>}</>
 }
-function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder}=ctx,[search,S]=useState(''),[state,set]=useState('Available')
- const purchases=d.orders.filter(o=>o.kind==='Purchase'&&o.delivered),sales=d.orders.filter(o=>o.kind==='Customer'&&o.status==='Completed'),pending=d.orders.filter(o=>o.kind==='Customer'&&['Pending','Paid'].includes(o.status))
- const metrics=[['Available inventory',String(d.stock.filter(s=>s.state==='Available').length),Boxes],['Total purchases',php(purchases.reduce((n,o)=>n+o.net_revenue,0)),ShoppingBag],['Total sales',php(sales.reduce((n,o)=>n+o.total,0)),Wallet],['Actual profit',php(sales.reduce((n,o)=>n+o.total-o.cost,0)),TrendingUp]] as const
- return <><SectionTitle title="My inventory" subtitle="Track your stock, customer sales, and purchase history."><Button onClick={()=>go('Settings#sheet')}><FileSpreadsheet size={15}/>My Google Sheet</Button><Run run={async()=>{const {items}=await act('codes',{});await navigator.clipboard.writeText(items.filter((i:Row)=>i.state==='Available').map((i:Row)=>i.name+(i.secret?' · '+i.secret:'')).join('\n'));ctx.toast('Available inventory copied')}}><Copy size={15}/>Copy inventory</Run></SectionTitle><div className="metrics">{metrics.map(([l,v,i],k)=><Metric key={l} label={l} value={v} foot="All time" icon={i} color={['#efb14d','#a898ee','#75a5ec','#6ac89e'][k]} index={k} values={[]}/>)}</div><section className="panel"><div className="toolbar"><SearchBox placeholder="Search your stock…" value={search} set={S}/><select value={state} onChange={e=>set(e.target.value)} aria-label="Stock status"><option>Available</option><option>Reserved</option><option>Sold</option></select></div><div className="tablewrap"><table><thead><tr><th>Product</th><th>Purchase price</th><th>Order</th><th>Status</th></tr></thead><tbody>{d.stock.filter(i=>i.state===state&&i.product_name.toLowerCase().includes(search.toLowerCase())).map(i=><tr key={i.id}><td><div className="productcell"><ProductIcon name={i.product_name}/>{i.product_name}</div></td><td>{php(i.price)}</td><td><button className="textlink" onClick={()=>openOrder(i.order_id)}>{i.order_id}</button></td><td><Status value={i.state}/></td></tr>)}</tbody></table></div>{!d.stock.length&&<Empty>Your purchased stock will appear here.</Empty>}</section><section className="panel formpanel"><h2><CircleDollarSign/>Estimated profit</h2><strong>{php(pending.reduce((n,o)=>n+o.total-o.cost,0))}</strong><p>From open customer orders</p><h2>Recent orders</h2>{d.orders.slice(0,4).map(o=><button className="listrow" key={o.id} onClick={()=>openOrder(o.id)}>{o.product_name}<span>{o.id}</span><b>{php(o.total)}</b></button>)}</section></>
+function InstructionEditor({productId,initial,act}:{productId:string,initial:string,act:Ctx['act']}){
+ const [text,setText]=useState(initial)
+ const [busy,setBusy]=useState(false)
+ return <div className="instr-editor">
+  <textarea rows={2} value={text} onChange={e=>setText(e.target.value)} placeholder="Default instructions (e.g. Twitch Drop – Full Pack: link your account and claim within 24h…)"/>
+  <div className="instr-actions">
+   <small>Auto-attaches to future Customer POs</small>
+   <Button size="sm" variant="default" disabled={busy} onClick={async()=>{setBusy(true);try{await act('saveInstructions',{product:productId,instructions:text},'Instructions saved')}finally{setBusy(false)}}}>Save</Button>
+  </div>
+ </div>
+}
+function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder}=ctx,[search,S]=useState(''),[state,set]=useState('Available'),[openInstr,setOpenInstr]=useState<string>('')
+ const purchases=d.orders.filter(o=>o.kind==='Purchase'&&o.delivered),sales=d.orders.filter(o=>o.kind==='Customer'&&['Delivering','Completed'].includes(o.status)),pending=d.orders.filter(o=>o.kind==='Customer'&&['Pending','Waiting for Payment','Paid'].includes(o.status))
+ const availableStock=d.stock.filter(s=>s.state==='Available')
+ const instrMap=new Map<string,string>((d.instructions||[]).map((r:Row)=>[r.product_id,r.instructions||'']))
+
+ type ProductGroup={id:string,name:string,game:string,category:string,subtype:string,qty:number,totalCost:number}
+ const productMap=new Map<string,ProductGroup>()
+ for(const item of availableStock){
+  const existing=productMap.get(item.product_id)||{id:item.product_id,name:item.product_name,game:item.game||'Other',category:item.category||'General',subtype:item.subtype||'Standard',qty:0,totalCost:0}
+  existing.qty+=1;existing.totalCost+=Number(item.price||0)
+  productMap.set(item.product_id,existing)
+ }
+ // Strict hierarchy: Game -> Category -> Sub-type -> Products
+ const hierarchy=new Map<string,Map<string,Map<string,ProductGroup[]>>>()
+ for(const prod of productMap.values()){
+  if(!hierarchy.has(prod.game))hierarchy.set(prod.game,new Map())
+  const catMap=hierarchy.get(prod.game)!
+  if(!catMap.has(prod.category))catMap.set(prod.category,new Map())
+  const subMap=catMap.get(prod.category)!
+  if(!subMap.has(prod.subtype))subMap.set(prod.subtype,[])
+  subMap.get(prod.subtype)!.push(prod)
+ }
+
+ const metrics=[['Available inventory',String(availableStock.length),Boxes],['Total purchases',php(purchases.reduce((n,o)=>n+o.net_revenue,0)),ShoppingBag],['Total sales',php(sales.reduce((n,o)=>n+o.total,0)),Wallet],['Actual profit',php(sales.reduce((n,o)=>n+o.total-o.cost,0)),TrendingUp]] as const
+ return <><SectionTitle title="My inventory" subtitle="Available stock organized by Game → Category → Sub-type, with saved default delivery instructions."><Button variant="default" onClick={()=>go('Buy Stock')}><ShoppingBag size={15}/>Buy stock</Button><Button onClick={()=>go('Settings#sheet')}><FileSpreadsheet size={15}/>My Google Sheet</Button><Run run={async()=>{const {items}=await act('codes',{});await navigator.clipboard.writeText(items.filter((i:Row)=>i.state==='Available').map((i:Row)=>i.name+(i.secret?' · '+i.secret:'')).join('\n'));ctx.toast('Available inventory copied')}}><Copy size={15}/>Copy inventory</Run></SectionTitle><div className="metrics">{metrics.map(([l,v,i],k)=><Metric key={l} label={l} value={v} foot="All time" icon={i} color={['var(--accent)','var(--muted)','var(--text-secondary)','var(--good)'][k]} index={k} values={[]}/>)}</div>
+ <section className="panel" style={{marginBottom:17}}>
+  <div className="panelheader"><div><h2><Boxes/>Categorized stock (Game → Category → Sub-type)</h2><p>Expand any game to manage subtypes, edit saved default instructions, or sell</p></div><span className="countpill">{productMap.size}</span></div>
+  <CollapsibleGameGroups
+   items={Array.from(productMap.values())}
+   getGame={g=>g.game}
+   getAvailable={g=>g.qty}
+   getSubtypeKey={g=>`${g.category}::${g.subtype}`}
+   emptyText="Your confirmed purchased stock will appear here once approved by the admin."
+   renderBody={group=>{
+    const catMap=new Map<string,Map<string,ProductGroup[]>>()
+    for(const prod of group.items){
+     if(!catMap.has(prod.category))catMap.set(prod.category,new Map())
+     const subMap=catMap.get(prod.category)!
+     if(!subMap.has(prod.subtype))subMap.set(prod.subtype,[])
+     subMap.get(prod.subtype)!.push(prod)
+    }
+    return <div style={{padding:'6px 14px 12px'}}>
+     {Array.from(catMap.entries()).map(([catName,subMap])=><div className="treecat" key={catName}>
+      <div className="treecat-head"><span>{catName}</span></div>
+      {Array.from(subMap.entries()).map(([subName,prods])=><div className="treesub" key={subName}>
+       <small className="treesub-label">{subName}</small>
+       {prods.map(g=>{
+        const savedText=instrMap.get(g.id)||''
+        const isOpen=openInstr===g.id
+        return <div className="treeitem" key={g.id}>
+         <div className="treeitem-row">
+          <div className="productcell"><ProductIcon name={g.name}/><span><b>{g.name}</b><small>{g.category} → {g.subtype} · Avg cost <span className="tabular">{php(Math.round(g.totalCost/g.qty))}</span></small></span></div>
+          <div className="actions">
+           <span className="countpill">{g.qty} avail</span>
+           <Button size="sm" onClick={()=>setOpenInstr(isOpen?'':g.id)}>{savedText?'Edit instructions':'Add instructions'}</Button>
+           <Button size="sm" variant="default" onClick={()=>go('Customer PO#'+g.id)}>Sell <ArrowRight size={12}/></Button>
+          </div>
+         </div>
+         {savedText&&!isOpen&&<p className="instr-preview"><b>Saved instructions:</b> {savedText}</p>}
+         {isOpen&&<InstructionEditor key={g.id+'-'+savedText} productId={g.id} initial={savedText} act={act}/>}
+        </div>
+       })}
+      </div>)}
+     </div>)}
+    </div>
+   }}
+  />
+ </section>
+ <section className="panel"><div className="toolbar"><SearchBox placeholder="Search your stock…" value={search} set={S}/><select value={state} onChange={e=>set(e.target.value)} aria-label="Stock status"><option>Available</option><option>Reserved</option><option>Sold</option></select></div><div className="tablewrap"><table><thead><tr><th>Product</th><th>Category</th><th>Purchase price</th><th>Order</th><th>Status</th></tr></thead><tbody>{d.stock.filter(i=>i.state===state&&[i.product_name,i.game,i.category,i.subtype].join(' ').toLowerCase().includes(search.toLowerCase())).map(i=><tr key={i.id}><td><div className="productcell"><ProductIcon name={i.product_name}/><span><b>{i.product_name}</b><small>{i.game}</small></span></div></td><td>{i.category} · {i.subtype}</td><td className="amount">{php(i.price)}</td><td><button className="textlink" onClick={()=>openOrder(i.order_id)}>{i.order_id}</button></td><td><Status value={i.state}/></td></tr>)}</tbody></table></div>{!d.stock.length&&<Empty>Your confirmed purchased stock will appear here once approved by the admin.</Empty>}</section><section className="panel formpanel" style={{marginTop:17}}><h2><CircleDollarSign/>Estimated profit</h2><strong className="tabular">{php(pending.reduce((n,o)=>n+o.total-o.cost,0))}</strong><p>From open customer orders</p><h2>Recent orders</h2>{d.orders.slice(0,4).map(o=><button className="listrow" key={o.id} onClick={()=>openOrder(o.id)}>{o.product_name}<span>{o.order_number?`Order #${o.order_number}`:o.id}</span><b className="tabular">{php(o.total)}</b></button>)}</section></>
 }

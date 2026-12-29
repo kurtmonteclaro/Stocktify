@@ -1,9 +1,9 @@
 import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto'
-import {database,rows,one,check,sample} from './db'
+import {database,rows,one,check} from './db'
 import {z} from 'zod'
 export function googleConfig(){
  const {GOOGLE_CLIENT_ID:id,GOOGLE_CLIENT_SECRET:secret,APP_ORIGIN:origin,GOOGLE_TOKEN_KEY:key}=process.env
- check(!sample&&id&&secret&&origin&&key&&Buffer.from(key,'base64').length===32,'Configure Google Sheets OAuth and the token encryption key.',503)
+ check(id&&secret&&origin&&key&&Buffer.from(key,'base64').length===32,'Configure Google Sheets OAuth and the token encryption key.',503)
  return {id,secret,redirect:origin+'/api/sheets/callback',key:Buffer.from(key,'base64')}
 }
 function seal(value:string){const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',googleConfig().key,iv);const enc=Buffer.concat([cipher.update(value,'utf8'),cipher.final()]);return Buffer.concat([iv,cipher.getAuthTag(),enc]).toString('base64')}

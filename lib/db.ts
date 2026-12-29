@@ -1,11 +1,76 @@
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
-import {Pool} from 'pg'
+import {Pool,type PoolConfig} from 'pg'
 import type {PGlite} from '@electric-sql/pglite'
 export interface Query { query(sql:string,params?:any[]):Promise<{rows:Record<string,any>[]}> }
-export type Database = Query & {tx<T>(fn:(conn:Query)=>Promise<T>):Promise<T>}
-export const SAMPLE_ADMIN='10000000-0000-4000-8000-000000000001'
-export const sample = !process.env.DATABASE_URL && !process.env.NEXT_PUBLIC_SUPABASE_URL
+export type Database = Query & {tx<T>(fn:(conn:Query)=>Promise<T>):Promise<T>; exec?(sql:string):Promise<unknown>; close?():Promise<void>}
+const SCHEMA_VERSION = 10
+
+function buildPoolConfig(connectionString: string): PoolConfig {
+  const isLocal = /localhost|127\.0\.0\.1|\[::1\]/.test(connectionString)
+  return {
+    connectionString,
+    max: 4,
+    ...(isLocal ? {} : { ssl: { rejectUnauthorized: false } }),
+  }
+}
+
+function wrapPool(pool: Pool): Database {
+  return {
+    query: (s, v) => pool.query(s, v),
+    tx: async (fn) => {
+      const c = await pool.connect()
+      try {
+        await c.query('begin')
+        const r = await fn(c)
+        await c.query('commit')
+        return r
+      } catch (e) {
+        await c.query('rollback')
+        throw e
+      } finally {
+        c.release()
+      }
+    },
+    close: () => pool.end(),
+  }
+}
+
+export async function ensureSchema(db: Database) {
+  const runSql = (sql: string) => (db.exec ? db.exec(sql) : db.query(sql))
+  if (!(await db.query("select 1 from information_schema.columns where table_schema='public' and table_name='profiles' and column_name='store_name'")).rows.length) {
+    await runSql(await readFile(join(process.cwd(), 'supabase/migrations/004_rbac.sql'), 'utf8'))
+  }
+  if (!(await db.query("select 1 from pg_tables where schemaname='public' and tablename='payment_qr_channels'")).rows.length) {
+    await runSql(await readFile(join(process.cwd(), 'supabase/migrations/005_reseller_workflows.sql'), 'utf8'))
+  }
+  if (!(await db.query("select 1 from information_schema.columns where table_schema='public' and table_name='products' and column_name='min_units'")).rows.length) {
+    await runSql(await readFile(join(process.cwd(), 'supabase/migrations/006_add_stock.sql'), 'utf8'))
+  }
+  if (!(await db.query("select 1 from information_schema.columns where table_schema='public' and table_name='inventory_items' and column_name='customer_order'")).rows.length) {
+    await runSql(await readFile(join(process.cwd(), 'supabase/migrations/007_admin_customer_po.sql'), 'utf8'))
+  }
+  if (!(await db.query("select 1 from information_schema.columns where table_schema='public' and table_name='purchase_orders' and column_name='notes'")).rows.length) {
+    await runSql(await readFile(join(process.cwd(), 'supabase/migrations/008_transaction_notes.sql'), 'utf8'))
+  }
+  if (!(await db.query("select 1 from information_schema.columns where table_schema='public' and table_name='profiles' and column_name='role_confirmed'")).rows.length) {
+    await runSql(await readFile(join(process.cwd(), 'supabase/migrations/009_two_admins.sql'), 'utf8'))
+  }
+  if (!(await db.query("select 1 from information_schema.columns where table_schema='public' and table_name='profiles' and column_name='admin_slot'")).rows.length) {
+    await runSql(await readFile(join(process.cwd(), 'supabase/migrations/010_admin_slots_and_qr_url.sql'), 'utf8'))
+  }
+}
+
+/** Direct PostgreSQL connection (uses DIRECT_URL for migrations/seeding, falling back to DATABASE_URL). */
+export async function directDatabase(): Promise<Database> {
+  const url = process.env.DIRECT_URL || process.env.DATABASE_URL
+  if (!url) throw Error('Configure DIRECT_URL or DATABASE_URL for your Supabase PostgreSQL project.')
+  const db = wrapPool(new Pool(buildPoolConfig(url)))
+  await ensureSchema(db)
+  return db
+}
+
+/** Embedded PGlite helper used exclusively by automated unit tests. */
 export async function embedded(persist=false,seed=false):Promise<Database>{
  const {PGlite}=await import('@electric-sql/pglite')
  const p:PGlite=new PGlite(persist?join(process.cwd(),'.stockpulse-local'):undefined)
@@ -16,18 +81,35 @@ export async function embedded(persist=false,seed=false):Promise<Database>{
  })
  }
  if(!(await p.query("select 1 from pg_tables where schemaname='public' and tablename='payment_refunds'")).rows.length)await p.exec(await readFile(join(process.cwd(),'supabase/migrations/003_reliability.sql'),'utf8'))
- return {query:(s,v)=>p.query(s,v),tx:fn=>p.transaction(t=>fn(t as Query))}
+ const db:Database={query:(s,v)=>p.query(s,v),exec:(s)=>p.exec(s),tx:fn=>p.transaction(t=>fn(t as Query))}
+ await ensureSchema(db)
+ return db
 }
+
 async function connect():Promise<Database>{
- if(sample)return embedded(process.env.NODE_ENV==='development'&&process.env.STOCKPULSE_SAMPLE_VOLATILE!=='1',true)
- if(!process.env.DATABASE_URL)throw Error('Configure DATABASE_URL for your Supabase project.')
- const pool=new Pool({connectionString:process.env.DATABASE_URL,max:4})
- return {query:(s,v)=>pool.query(s,v),tx:async fn=>{const c=await pool.connect();try{await c.query('begin');const r=await fn(c);await c.query('commit');return r}catch(e){await c.query('rollback');throw e}finally{c.release()}}}
+ if(!process.env.DATABASE_URL)throw Error('Configure DATABASE_URL for your PostgreSQL / Supabase project.')
+ const db=wrapPool(new Pool(buildPoolConfig(process.env.DATABASE_URL)))
+ try{
+  if(process.env.DIRECT_URL){
+   const direct=wrapPool(new Pool(buildPoolConfig(process.env.DIRECT_URL)))
+   try{await ensureSchema(direct)}finally{await direct.close?.()}
+  }else{
+   await ensureSchema(db)
+  }
+ }catch(e){console.error('StockPulse schema migration check failed', (e as Error)?.message)}
+ return db
 }
-const globalDb=globalThis as typeof globalThis & {stockpulse?:Promise<Database>}
-export const database=()=>globalDb.stockpulse??=connect()
+
+const globalDb=globalThis as typeof globalThis & {stockpulse?:Promise<Database>,stockpulseSchema?:number}
+export const database=async()=>{
+ const db=await (globalDb.stockpulse??=connect())
+ if(globalDb.stockpulseSchema!==SCHEMA_VERSION){
+  globalDb.stockpulseSchema=SCHEMA_VERSION
+  try{await ensureSchema(db)}catch(e){console.error('StockPulse schema sync failed', (e as Error)?.message)}
+ }
+ return db
+}
 export async function rows(q:Query,s:string,p:any[]=[]){return (await q.query(s,p)).rows}
 export async function one(q:Query,s:string,p:any[]=[]){return (await rows(q,s,p))[0]}
 export class AppError extends Error{constructor(message:string,public status=400){super(message)}}
 export function check(condition:unknown,message:string,status=400):asserts condition{if(!condition)throw new AppError(message,status)}
-

@@ -1,6 +1,6 @@
 import {createHmac,timingSafeEqual} from 'node:crypto'
 import {z} from 'zod'
-import {check,database,one,sample,type Query} from './db'
+import {check,database,one,type Query} from './db'
 import {deliver,notify,release} from './commerce'
 export function verifySignature(body:string,header:string,key:string,live:boolean,now=Date.now()){
  const parts=Object.fromEntries(header.split(',').map(s=>s.trim().split('=')))
@@ -10,7 +10,7 @@ export function verifySignature(body:string,header:string,key:string,live:boolea
 }
 export function gatewayKey(){
  const key=process.env.PAYMONGO_SECRET_KEY||''
- check(!sample&&key.startsWith(process.env.PAYMONGO_MODE==='live'?'sk_live_':'sk_test_'),'Configure the merchant PayMongo credentials for this environment.',503)
+ check(key.startsWith(process.env.PAYMONGO_MODE==='live'?'sk_live_':'sk_test_'),'Configure the merchant PayMongo credentials for this environment.',503)
  check(process.env.PAYMONGO_WEBHOOK_SECRET,'Configure the matching PayMongo webhook signing secret before taking payments.',503)
  return key
 }

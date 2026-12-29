@@ -519,8 +519,13 @@ function BuyStockFlow(ctx: Ctx & { selected?: string }) {
           <h2>
             <ShoppingCart /> Checkout &amp; payment method
           </h2>
+          {d.user.pre_approved && (
+            <p className="notice" style={{ marginBottom: 14 }}>
+              <b>Pre-approved reseller:</b> Your stock orders are automatically confirmed and transferred into your inventory upon checkout.
+            </p>
+          )}
           <Form
-            label="Finalize order for Admin Verification"
+            label={d.user.pre_approved ? 'Place & auto-confirm order' : 'Finalize order for Admin Verification'}
             run={async (f) => {
               if (!p) throw Error('Select an available product.')
               const file = f.get('proof') as File
@@ -537,7 +542,9 @@ function BuyStockFlow(ctx: Ctx & { selected?: string }) {
                   ...(reference ? { reference } : {}),
                   ...(proofPath ? { proof: proofPath } : {}),
                 },
-                'Order submitted · Waiting for Admin Payment Verification',
+                d.user.pre_approved
+                  ? 'Order auto-confirmed · Stock transferred to your inventory'
+                  : 'Order submitted · Waiting for Admin Payment Verification',
               )
               K(crypto.randomUUID())
               openOrder(result.id)
@@ -1288,12 +1295,12 @@ export function OrderDetail(ctx: Ctx & { o: Row; close: () => void }) {
           </a>
         </div>
       )}
-      {o.status === 'Pending Verification' && admin && (
+      {purchase && !auto && ['Pending', 'Awaiting Payment', 'Pending Verification'].includes(o.status) && admin && (
         <div className="actionbar">
           <Button variant="default" onClick={() => C(true)}>
-            <CheckCircle2 size={14} /> Approve &amp; transfer stock
+            <CheckCircle2 size={14} /> {o.status === 'Pending Verification' ? 'Approve & transfer stock' : 'Pre-confirm & transfer stock'}
           </Button>
-          <Run run={() => change('reject')}>Reject payment</Run>
+          {o.status === 'Pending Verification' && <Run run={() => change('reject')}>Reject payment</Run>}
         </div>
       )}
       {confirm && (

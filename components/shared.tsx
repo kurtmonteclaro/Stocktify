@@ -13,7 +13,7 @@ export const day=(d:any)=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila
 export function Brand(){return <BrandLogo size="md"/>}
 export function ProductIcon({name=''}:{name?:string}){const n=name.toLowerCase();const Icon=(n.includes('orb')?Flame:n.includes('kinah')?Diamond:n.includes('steam')?Gamepad2:n.includes('valorant')?Hexagon:n.includes('key')?KeyRound:Layers3) as typeof Flame;return <span className="producticon"><Icon size={16} strokeWidth={1.75}/></span>}
 export function Status({value}:{value:string}){
- const good=['Completed','Confirmed','Paid','Delivering','Active','Available','In Stock'].includes(value)||value.endsWith('available')
+ const good=['Completed','Confirmed','Pre-approved','Paid','Delivering','Active','Available','In Stock'].includes(value)||value.endsWith('available')
  const bad=['Cancelled','Failed','Suspended','Expired','Refunded','Out of stock'].includes(value)
  const tone=good?'good':bad?'bad':'waiting'
  const Icon=good?CheckCircle2:bad?AlertCircle:Clock

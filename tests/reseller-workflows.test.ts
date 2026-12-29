@@ -138,3 +138,58 @@ test('Flow 1-3: Buying Stock (Maya Admin QR) -> Saved Instructions -> 3-stage Cu
     db.tx((q) => saveOrderNotes(q, admin, { id: po.id, kind: 'Purchase', notes: 'Should fail for non-owner' })),
   )
 })
+
+test('Pre-approved reseller orders auto-confirm immediately and notify Admin', async () => {
+  const db = await embedded()
+  const admin = randomUUID()
+  const reseller = randomUUID()
+
+  await db.query(
+    "insert into profiles(id,name,email,role) values($1,'Admin','admin@test.local','ADMIN')",
+    [admin],
+  )
+  await db.query(
+    "insert into profiles(id,name,email,role,pre_approved) values($1,'VIP Reseller','vip@test.local','RESELLER',true)",
+    [reseller],
+  )
+
+  const prod = await db.tx((q) =>
+    saveProduct(q, {
+      name: 'POE 2 – Key',
+      game: 'POE 2',
+      category: 'Game Key',
+      subtype: 'Key',
+      description: '',
+      cost: 5000,
+      price: 8000,
+      threshold: 2,
+      qty: 2,
+      raw: '(CODE) vip1 : p1\n(CODE) vip2 : p2',
+      formatCredentials: true,
+    }),
+  )
+
+  const { order, autoApproved } = await db.tx((q) =>
+    reserve(q, reseller, {
+      product: prod.id,
+      qty: 1,
+      method: 'GCash',
+      request: randomUUID(),
+      finalize: true,
+    }),
+  )
+
+  assert.equal(autoApproved, true)
+  assert.equal(order.status, 'Completed')
+
+  const owned = await rows(db, "select * from reseller_inventory where owner_id=$1 and state='Available'", [reseller])
+  assert.equal(owned.length, 1)
+
+  const adminNotifs = await rows(
+    db,
+    "select title, body from notifications where owner_id=$1 and title='Pre-approved order auto-confirmed'",
+    [admin],
+  )
+  assert.equal(adminNotifs.length, 1)
+  assert.ok(adminNotifs[0].body.includes(order.id))
+})

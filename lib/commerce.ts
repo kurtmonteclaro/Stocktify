@@ -18,9 +18,9 @@ export async function active(q:Query,id:string,role:string){
  return user
 }
 export async function reserve(q:Query,owner:string,input:unknown){
- const d=buySchema.parse(input);await active(q,owner,'RESELLER')
+ const d=buySchema.parse(input);const buyer=await active(q,owner,'RESELLER')
  const prior=await one(q,'select * from purchase_orders where request_id=$1 and owner_id=$2',[d.request,owner])
- if(prior){const item=await one(q,'select product_id,qty from purchase_order_items where order_id=$1',[prior.id]);check(item.product_id===d.product&&item.qty===d.qty&&prior.method===d.method,'This request was already used for a different purchase.',409);return {order:prior,fresh:false}}
+ if(prior){const item=await one(q,'select product_id,qty from purchase_order_items where order_id=$1',[prior.id]);check(item.product_id===d.product&&item.qty===d.qty&&prior.method===d.method,'This request was already used for a different purchase.',409);return {order:prior,fresh:false,autoApproved:prior.status==='Completed'}}
  let recipient:any=null
  if(d.method!=='QR Ph'){
   if(['GCash','Maya','MariBank','Metrobank'].includes(d.method)){
@@ -51,8 +51,14 @@ export async function reserve(q:Query,owner:string,input:unknown){
  await q.query("update inventory_items set state='Reserved' where id=any($1::uuid[])",[ids])
  await q.query('insert into stock_reservations select unnest($1::uuid[]),$2',[ids,order.id])
  await q.query("insert into payments(order_id,status,reference,proof) values($1,$2,nullif($3,''),nullif($4,''))",[order.id,initialStatus,d.reference?d.reference.toUpperCase():'',d.proof||''])
- await notify(q,null,initialStatus==='Pending Verification'?'Manual payment awaiting approval':'New purchase order',order.id)
- return {order,fresh:true}
+ if(buyer.pre_approved&&d.method!=='QR Ph'){
+  await deliver(q,order,null)
+  const confirmed=await one(q,'select * from purchase_orders where id=$1',[order.id])
+  await notify(q,null,'Pre-approved order auto-confirmed',`${order.id} · ${buyer.name} · ${d.qty}× ${p.name}`)
+  return {order:confirmed,fresh:true,autoApproved:true}
+ }
+ await notify(q,null,initialStatus==='Pending Verification'?'New order awaiting verification':'New reseller order',`${order.id} · ${buyer.name} · ${d.qty}× ${p.name}`)
+ return {order,fresh:true,autoApproved:false}
 }
 export async function release(q:Query,order:any,status:'Expired'|'Failed'|'Cancelled'){
  if(!['Pending','Awaiting Payment','Pending Verification'].includes(order.status))return

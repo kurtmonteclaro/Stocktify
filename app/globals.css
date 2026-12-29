@@ -560,6 +560,49 @@ input[type="number"] {
   box-shadow: 0 0 0 2px var(--side);
 }
 
+.bellcount {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 9.5px;
+  font-weight: 650;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.order-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 11px 16px;
+  margin-bottom: 18px;
+  border-radius: 9px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.order-alert > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.order-alert svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
 .topavatar {
   width: 28px;
   height: 28px;

@@ -16,15 +16,15 @@ export async function action(u:any,op:string,input:unknown){
   assertRole(u,'RESELLER')
   const d=buySchema.parse(input);if(d.method==='QR Ph')gatewayKey()
   if(d.proof){check(ownedFile(d.proof,u.id,'proof'),'Invalid receipt.');check(await privateFileExists(d.proof),'Upload your proof of payment first.')}
-  const {fresh,order}=await db.tx(q=>reserve(q,u.id,d))
+  const {fresh,order,autoApproved}=await db.tx(q=>reserve(q,u.id,d))
   if(fresh&&d.method==='QR Ph'){try{await createQR(order,u)}catch(e){await db.tx(async q=>release(q,await one(q,'select * from purchase_orders where id=$1 for update',[order.id]),'Failed'));throw e}}
-  return {id:order.id}
+  return {id:order.id,autoApproved:Boolean(autoApproved)}
  }
  if(op==='sync'){assertRole(u,'RESELLER');await syncSheet(u.id);return {}}
  if(['settings','saveQrChannel','deleteQrChannel'].includes(op)){assertRole(u,['ADMIN','RESELLER'])}
  return db.tx(async q=>{
   const audit=async(detail:string)=>{await q.query('insert into audit_logs(actor,action,detail) values($1,$2,$3)',[u.id,op,detail])}
-  if(['product','updatePrice','import','archive','suspend','pricing','approve','reject'].includes(op)){assertRole(u,'ADMIN');await active(q,u.id,'ADMIN')}
+  if(['product','updatePrice','import','archive','suspend','preApprove','pricing','approve','reject'].includes(op)){assertRole(u,'ADMIN');await active(q,u.id,'ADMIN')}
   if(['proof','codes'].includes(op))assertRole(u,'RESELLER')
   if(['shopOrder','shopPay','shopCancel','resellerQr'].includes(op))assertRole(u,'CUSTOMER')
   if(['payment','qr','cancel','saveQrChannel','deleteQrChannel','customer','customerStatus','releaseCustomerOrder','deliveryCard','saveInstructions','orderNotes'].includes(op))assertRole(u,['ADMIN','RESELLER'])
@@ -41,6 +41,13 @@ export async function action(u:any,op:string,input:unknown){
    }
    case 'archive':{const d=z.object({id:z.uuid(),archived:z.boolean()}).parse(input);await q.query('update products set archived=$2 where id=$1',[d.id,d.archived]);await audit(d.id);return {}}
    case 'suspend':{const d=z.object({id:z.uuid(),suspended:z.boolean()}).parse(input);await q.query("update profiles set suspended=$2 where id=$1 and role='RESELLER'",[d.id,d.suspended]);await audit(d.id);return {}}
+   case 'preApprove':{
+    const d=z.object({id:z.uuid(),preApproved:z.boolean()}).parse(input)
+    await q.query("update profiles set pre_approved=$2 where id=$1 and role='RESELLER'",[d.id,d.preApproved])
+    await q.query("insert into notifications(owner_id,title,body) values($1,$2,$3)",[d.id,d.preApproved?'Orders pre-approved':'Pre-approval removed',d.preApproved?'Your stock orders are now automatically confirmed upon checkout.':'Your stock orders will require manual admin payment verification.'])
+    await audit(`preApprove:${d.id}:${d.preApproved}`)
+    return {}
+   }
    case 'pricing':{const d=z.object({id:z.uuid(),product:z.uuid(),price:money.min(100)}).parse(input);await q.query('insert into reseller_pricing values($1,$2,$3) on conflict(product_id,owner_id) do update set price=excluded.price',[d.product,d.id,d.price]);await audit(d.id);return {}}
    case 'customer':return customerOrder(q,u.id,input)
    case 'orderNotes':return saveOrderNotes(q,u.id,input)
@@ -97,7 +104,9 @@ export async function action(u:any,op:string,input:unknown){
      check(o.owner_id===u.id&&['Pending','Awaiting Payment'].includes(o.status)&&+new Date(o.expires_at)>Date.now(),'Reservation expired.')
      await q.query("update payments set proof=nullif($2,''),reference=$3,status='Pending Verification' where order_id=$1",[id,d.path,d.reference.toUpperCase()])
      await q.query("update purchase_orders set status='Pending Verification' where id=$1",[id]);await q.query("insert into notifications(owner_id,title,body) select id,'Manual payment awaiting approval',$1 from profiles where role='ADMIN'",[id])
-    }else{check(o.status==='Pending Verification','Payment is not awaiting review.',409)
+    }else{
+     const allowedStatuses=op==='approve'?['Pending','Awaiting Payment','Pending Verification']:['Pending Verification']
+     check(allowedStatuses.includes(o.status),op==='approve'?'This order cannot be approved in its current state.':'Payment is not awaiting review.',409)
      if(op==='approve')await deliver(q,o,null);else await release(q,o,'Failed')
      await audit(id)}
     return {}

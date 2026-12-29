@@ -61,9 +61,17 @@ export async function ensureSchema(db: Database) {
   }
 }
 
-/** Direct PostgreSQL connection (uses DIRECT_URL for migrations/seeding, falling back to DATABASE_URL). */
+function getPooledUrl() {
+  return process.env.DATABASE_URL || process.env.POSTGRES_PRISMA_URL || process.env.POSTGRES_URL || ''
+}
+
+function getDirectUrl() {
+  return process.env.DIRECT_URL || process.env.POSTGRES_URL_NON_POOLING || getPooledUrl()
+}
+
+/** Direct PostgreSQL connection (uses DIRECT_URL / POSTGRES_URL_NON_POOLING for migrations/seeding). */
 export async function directDatabase(): Promise<Database> {
-  const url = process.env.DIRECT_URL || process.env.DATABASE_URL
+  const url = getDirectUrl()
   if (!url) throw Error('Configure DIRECT_URL or DATABASE_URL for your Supabase PostgreSQL project.')
   const db = wrapPool(new Pool(buildPoolConfig(url)))
   await ensureSchema(db)
@@ -87,11 +95,13 @@ export async function embedded(persist=false,seed=false):Promise<Database>{
 }
 
 async function connect():Promise<Database>{
- if(!process.env.DATABASE_URL)throw Error('Configure DATABASE_URL for your PostgreSQL / Supabase project.')
- const db=wrapPool(new Pool(buildPoolConfig(process.env.DATABASE_URL)))
+ const pooledUrl=getPooledUrl()
+ if(!pooledUrl)throw Error('Configure DATABASE_URL (or POSTGRES_PRISMA_URL) for your PostgreSQL / Supabase project.')
+ const db=wrapPool(new Pool(buildPoolConfig(pooledUrl)))
  try{
-  if(process.env.DIRECT_URL){
-   const direct=wrapPool(new Pool(buildPoolConfig(process.env.DIRECT_URL)))
+  const directUrl=process.env.DIRECT_URL||process.env.POSTGRES_URL_NON_POOLING
+  if(directUrl){
+   const direct=wrapPool(new Pool(buildPoolConfig(directUrl)))
    try{await ensureSchema(direct)}finally{await direct.close?.()}
   }else{
    await ensureSchema(db)

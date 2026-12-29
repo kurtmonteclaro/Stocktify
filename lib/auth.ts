@@ -48,7 +48,7 @@ export async function requirePageRole(allowed:Role){
 
 export function origin(req:Request){
  const actual=URL.parse(req.headers.get('origin')||'')
- const configured=process.env.APP_ORIGIN
+ const configured=(process.env.APP_ORIGIN||'').trim().replace(/\/+$/,'')
  check(actual&&['https:','http:'].includes(actual.protocol),'Invalid request origin.',403)
  if(configured)check(actual.origin===configured,'Invalid request origin.',403)
  else check(actual.host===req.headers.get('host')&&actual.protocol===new URL(req.url).protocol,'Invalid request origin.',403)

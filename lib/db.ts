@@ -6,8 +6,20 @@ export interface Query { query(sql:string,params?:any[]):Promise<{rows:Record<st
 export type Database = Query & {tx<T>(fn:(conn:Query)=>Promise<T>):Promise<T>; exec?(sql:string):Promise<unknown>; close?():Promise<void>}
 const SCHEMA_VERSION = 10
 
-function buildPoolConfig(connectionString: string): PoolConfig {
-  const isLocal = /localhost|127\.0\.0\.1|\[::1\]/.test(connectionString)
+function buildPoolConfig(rawConnectionString: string): PoolConfig {
+  const isLocal = /localhost|127\.0\.0\.1|\[::1\]/.test(rawConnectionString)
+  let connectionString = rawConnectionString.trim()
+  if (!isLocal) {
+    try {
+      const parsed = new URL(connectionString)
+      // Remove sslmode query param so pg does not override ssl.rejectUnauthorized=false on Supabase pooler certs
+      parsed.searchParams.delete('sslmode')
+      parsed.searchParams.delete('pgbouncer')
+      connectionString = parsed.toString()
+    } catch {
+      // Fall back to raw connection string if URL parsing fails
+    }
+  }
   return {
     connectionString,
     max: 4,

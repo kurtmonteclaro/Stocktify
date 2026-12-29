@@ -164,7 +164,7 @@ test('Pre-approved reseller orders auto-confirm immediately and notify Admin', a
       price: 8000,
       threshold: 2,
       qty: 2,
-      raw: '(CODE) vip1 : p1\n(CODE) vip2 : p2',
+      raw: 'MTES-3LZB-Z66H-9XC6-7BBZ\nMTBT-FBNW-BPMN-ZJRN-D92D',
       formatCredentials: true,
     }),
   )

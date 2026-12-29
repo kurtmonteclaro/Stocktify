@@ -1,6 +1,6 @@
 import {z} from 'zod'
 import {check,one,rows,type Query} from './db'
-import {parseCredentialCodes} from './restock'
+import {detectStockCodeMode,parseStockCodes} from './restock'
 export const money=z.number().int().min(0).max(100000000)
 const qty=z.number().int().min(1).max(5000)
 const word=z.string().trim().min(1).max(120)
@@ -251,9 +251,11 @@ export async function saveProduct(q:Query,input:unknown){
  let raw:string[]=[]
  let finalQty=d.qty
  if(d.formatCredentials&&d.raw.trim().length>0){
-  const parsed=parseCredentialCodes(d.raw)
-  check(parsed.invalid.length===0,`Invalid credential line(s) found (${parsed.invalid.length}). Expected USER : PASS format.`)
-  check(parsed.entries.length>0,'Paste at least one valid USER : PASS stock code.')
+  const mode=detectStockCodeMode(d.category,d.subtype)
+  const parsed=parseStockCodes(d.raw,mode)
+  const expectedLabel=mode==='key'?'alphanumeric key (e.g. XXXX-XXXX-XXXX-XXXX)':mode==='credential'?'USER : PASS credential':'alphanumeric key or USER : PASS'
+  check(parsed.invalid.length===0,`Invalid stock line(s) found (${parsed.invalid.length}). Expected ${expectedLabel} format.`)
+  check(parsed.entries.length>0,`Paste at least one valid ${expectedLabel} line.`)
   check(parsed.duplicates===0,'Duplicate stock codes in this batch.')
   raw=parsed.entries
   finalQty=parsed.entries.length

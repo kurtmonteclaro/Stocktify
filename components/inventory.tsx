@@ -7,7 +7,7 @@ import {Button} from './ui/button'
 import {Form,Run,val,cents} from './forms'
 import {Metric} from './dashboard'
 import {CollapsibleGameGroups} from './collapsible-games'
-import {parseCredentialCodes,parseRestockInput} from '@/lib/restock'
+import {detectStockCodeMode,parseRestockInput,parseStockCodes} from '@/lib/restock'
 
 const PRESET_GAMES=['POE 2','AION 2']
 const PRESET_CATEGORIES=['Twitch Drop','Currency','Game Key','Digital Voucher']
@@ -24,7 +24,7 @@ export function Restock(ctx:Ctx&{selected?:string}){
  const lowStock=activeProducts.filter(r=>r.available<=r.threshold)
  const overviewList=activeProducts.filter(r=>[r.name,r.game,r.category,r.subtype].join(' ').toLowerCase().includes(search.toLowerCase())).sort((a,b)=>(a.available<=a.threshold?0:1)-(b.available<=b.threshold?0:1)||a.available-b.available)
  return <>
-  <SectionTitle title="Add stock" subtitle="Add bulk stock codes (USER : PASS) linked to Game → Category → Subtype and monitor live inventory levels.">
+  <SectionTitle title="Add stock" subtitle="Paste alphanumeric game keys (XXXX-XXXX-XXXX-XXXX) or raw Twitch Drop accounts (auto-formatted to USER : PASS) linked to Game → Category → Subtype.">
    <Button onClick={()=>go('Inventory')}><Boxes size={15}/>Manage inventory</Button>
    <Button onClick={()=>go('Orders')}>Review orders <ArrowRight size={14}/></Button>
   </SectionTitle>
@@ -107,7 +107,8 @@ function AddStockForm({p,d,submit}:{p?:Row,d:Ctx['d'],submit:(v:Row)=>Promise<vo
   return [...new Set([...scoped,...PRESET_SUBTYPES,...d.products.map(r=>r.subtype)])]
  },[d.products,game,category])
 
- const parsedCreds=useMemo(()=>parseCredentialCodes(rawText),[rawText])
+ const codeMode=useMemo(()=>detectStockCodeMode(category,subtype),[category,subtype])
+ const parsedCreds=useMemo(()=>parseStockCodes(rawText,codeMode),[rawText,codeMode])
  const hasPasted=rawText.trim().length>0
 
  return <Form label="Add to Inventory" run={async f=>{
@@ -115,9 +116,10 @@ function AddStockForm({p,d,submit}:{p?:Row,d:Ctx['d'],submit:(v:Row)=>Promise<vo
   if(!Number.isInteger(minN)||minN<1)throw Error('Minimum units must be at least 1.')
   if(!Number.isInteger(maxN)||maxN<minN)throw Error('Maximum units must be greater than or equal to minimum units.')
   if(hasPasted){
-   if(parsedCreds.invalid.length>0)throw Error(`Fix or remove ${parsedCreds.invalid.length} malformed line(s). Expected USER : PASS format.`)
-   if(parsedCreds.entries.length===0)throw Error('Paste at least one valid USER : PASS stock line.')
-   if(parsedCreds.duplicates>0)throw Error(`Remove ${parsedCreds.duplicates} duplicate credential(s) before submitting.`)
+   const expectedLabel=codeMode==='key'?'XXXX-XXXX-XXXX-XXXX alphanumeric key':codeMode==='credential'?'USER : PASS credential':'alphanumeric key or USER : PASS'
+   if(parsedCreds.invalid.length>0)throw Error(`Fix or remove ${parsedCreds.invalid.length} malformed line(s). Expected ${expectedLabel} format.`)
+   if(parsedCreds.entries.length===0)throw Error(`Paste at least one valid ${expectedLabel} line.`)
+   if(parsedCreds.duplicates>0)throw Error(`Remove ${parsedCreds.duplicates} duplicate code(s) before submitting.`)
   }
   const resolvedName=(name.trim()||[game.trim(),subtype.trim()||category.trim()].filter(Boolean).join(' – ')).slice(0,120)
   await submit({
@@ -193,21 +195,44 @@ function AddStockForm({p,d,submit}:{p?:Row,d:Ctx['d'],submit:(v:Row)=>Promise<vo
    <input type="number" min={Math.max(1,Number(minUnits)||1)} max="5000" required value={maxUnits} onChange={e=>setMaxUnits(e.target.value)}/>
   </Field>
 
-  {/* 6. Paste Codes ((CODE) USER : PASS) */}
-  <Field label="6. Paste Codes ((CODE) USER : PASS)" wide>
+  {/* 6. Paste Codes (Alphanumeric Keys or Twitch Drop USER : PASS) */}
+  <Field
+   label={
+    codeMode==='key'
+     ?'6. Paste Codes (Alphanumeric Keys · XXXX-XXXX-XXXX-XXXX)'
+     :codeMode==='credential'
+      ?'6. Paste Codes (Twitch Drop · Auto-formats to USER : PASS)'
+      :'6. Paste Codes (Keys or USER : PASS)'
+   }
+   wide
+  >
    <textarea
     rows={5}
     value={rawText}
     onChange={e=>setRawText(e.target.value)}
-    placeholder={'Paste bulk stock lines, e.g.:\n(CODE) player01 : SecretPass123\n(CODE) player02 : SecretPass456'}
+    placeholder={
+     codeMode==='key'
+      ?'Paste 16 or 20-char alphanumeric keys (one per line), e.g.:\nMTES-3LZB-Z66H-9XC6-7BBZ\nABCD-1234-EFGH-5678'
+      :codeMode==='credential'
+       ?'Paste raw Twitch Drop accounts (auto-formats to USER : PASS), e.g.:\n(CODE) player01 : SecretPass123\nUsername: player02 Password: SecretPass456\nplayer03\tSecretPass789'
+       :'Paste alphanumeric keys (XXXX-XXXX-XXXX-XXXX) or credentials (USER : PASS), one per line'
+    }
    />
    <div className="codeparse-bar">
     <span className="countpill">{hasPasted?`${parsedCreds.qty} ${parsedCreds.qty===1?'unit':'units'} detected`:`${manualQty} qty-based`}</span>
     {parsedCreds.duplicates>0&&<small className="formerror">{parsedCreds.duplicates} duplicate(s) detected</small>}
     {parsedCreds.invalid.length>0&&<small className="formerror">{parsedCreds.invalid.length} invalid line(s) skipped</small>}
-    {hasPasted&&parsedCreds.invalid.length===0&&parsedCreds.duplicates===0&&parsedCreds.qty>0&&<small className="positive">Formatted to USER : PASS · Ready to add</small>}
+    {hasPasted&&parsedCreds.invalid.length===0&&parsedCreds.duplicates===0&&parsedCreds.qty>0&&(
+     <small className="positive">
+      {parsedCreds.detectedMode==='key'
+       ?'Formatted as alphanumeric keys · Ready to add'
+       :parsedCreds.detectedMode==='credential'
+        ?'Formatted to USER : PASS · Ready to add'
+        :'Formatted & validated · Ready to add'}
+     </small>
+    )}
    </div>
-   {hasPasted&&parsedCreds.entries.length>0&&<div className="codepreview" aria-label="Cleaned credentials preview">
+   {hasPasted&&parsedCreds.entries.length>0&&<div className="codepreview" aria-label="Cleaned codes preview">
     <small>Cleaned preview ({parsedCreds.entries.length} {parsedCreds.entries.length===1?'entry':'entries'})</small>
     <ol>
      {parsedCreds.entries.slice(0,50).map((entry,idx)=><li key={idx}><code>{entry}</code></li>)}

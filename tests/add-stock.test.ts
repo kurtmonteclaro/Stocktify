@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {parseCredentialCodes} from '../lib/restock'
+import {detectStockCodeMode,parseCredentialCodes,parseStockCodes} from '../lib/restock'
 import {embedded,rows} from '../lib/db'
 import {reserve,saveProduct} from '../lib/commerce'
 
@@ -99,4 +99,44 @@ test('saveProduct persists formatted USER : PASS stock and enforces min/max unit
     reserve(q, reseller, { product: product.id, qty: 2, method: 'QR Ph', request: randomUUID() }),
   )
   assert.equal(Number(order.total), 30000)
+})
+
+test('parseStockCodes handles 16/20-char alphanumeric Game Keys and raw Twitch Drop credentials', () => {
+  assert.equal(detectStockCodeMode('Game Key', 'Key'), 'key')
+  assert.equal(detectStockCodeMode('Twitch Drop', 'Full Pack'), 'credential')
+
+  const rawKeys = [
+    'MTES-3LZB-Z66H-9XC6-7BBZ',
+    '1. mtbt-fbnw-bpmn-zjrn-d92d',
+    'abcd1234efgh5678',
+    'KEY: MTKB45FVXX6H5UGCDKGY',
+  ].join('\n')
+  const keyRes = parseStockCodes(rawKeys, 'key')
+  assert.equal(keyRes.invalid.length, 0)
+  assert.equal(keyRes.qty, 4)
+  assert.deepEqual(keyRes.entries, [
+    'MTES-3LZB-Z66H-9XC6-7BBZ',
+    'MTBT-FBNW-BPMN-ZJRN-D92D',
+    'ABCD-1234-EFGH-5678',
+    'MTKB-45FV-XX6H-5UGC-DKGY',
+  ])
+
+  const rawTwitch = [
+    'Username: dropUser1 Password: SecretPassword1',
+    'User: dropUser2 | Pass: SecretPassword2',
+    'dropUser3\tSecretPassword3',
+    'dropUser4 SecretPassword4',
+    'Username: dropUser5',
+    'Password: SecretPassword5',
+  ].join('\n')
+  const credRes = parseStockCodes(rawTwitch, 'credential')
+  assert.equal(credRes.invalid.length, 0)
+  assert.equal(credRes.qty, 5)
+  assert.deepEqual(credRes.entries, [
+    'dropUser1 : SecretPassword1',
+    'dropUser2 : SecretPassword2',
+    'dropUser3 : SecretPassword3',
+    'dropUser4 : SecretPassword4',
+    'dropUser5 : SecretPassword5',
+  ])
 })

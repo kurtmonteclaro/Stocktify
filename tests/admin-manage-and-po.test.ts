@@ -88,7 +88,7 @@ test('Admin 3-stage Customer PO deducts inventory_items directly and releases la
       minUnits: 1,
       maxUnits: 10,
       qty: 2,
-      raw: '(CODE) aion1 : key1\n(CODE) aion2 : key2',
+      raw: 'MTES-3LZB-Z66H-9XC6-7BBZ\nMTBT-FBNW-BPMN-ZJRN-D92D',
       formatCredentials: true,
     }),
   )
@@ -126,7 +126,7 @@ test('Admin 3-stage Customer PO deducts inventory_items directly and releases la
   const card = await db.tx((q) => releaseCustomerOrder(q, admin, co.id, 'GCASH-555'))
   assert.equal(card.status, 'Delivering')
   assert.equal(card.codes.length, 1)
-  assert.ok(['aion1 : key1', 'aion2 : key2'].includes(card.codes[0]))
+  assert.ok(['MTES-3LZB-Z66H-9XC6-7BBZ', 'MTBT-FBNW-BPMN-ZJRN-D92D'].includes(card.codes[0]))
   assert.equal(card.instructions, defaultInstr)
   assert.equal(card.notes, 'Enjoy your game!')
   assert.equal(card.vouch_url, 'https://vouch.example.test/admin')

@@ -19,6 +19,7 @@ function txStatusLabel(o: Row) {
 export function ResellerHome(ctx: Ctx) {
   const { d, go, act, openOrder } = ctx
   const [noteTarget, setNoteTarget] = useState<Row | null>(null)
+  const sellPriceMap = useMemo(() => new Map<string, number>((d.instructions || []).filter((r) => r.sell_price != null).map((r) => [r.product_id, Number(r.sell_price)])), [d.instructions])
 
   const availableStock = d.stock.filter((s) => s.state === 'Available')
   const ownedByProduct = useMemo(() => {
@@ -170,32 +171,37 @@ export function ResellerHome(ctx: Ctx) {
                   <th>Product</th>
                   <th>Owned qty</th>
                   <th>Avg cost</th>
+                  <th>Sell price</th>
                   <th>Action</th>
                 </tr>
               </thead>
               <tbody>
-                {ownedByProduct.slice(0, 8).map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      <div className="productcell">
-                        <ProductIcon name={item.name} />
-                        <span>
-                          <b>{item.name}</b>
-                          <small>
-                            {item.game} → {item.category} → {item.subtype}
-                          </small>
-                        </span>
-                      </div>
-                    </td>
-                    <td className="amount">{item.qty}</td>
-                    <td>{php(Math.round(item.totalCost / item.qty), true)}</td>
-                    <td>
-                      <Button size="sm" variant="default" onClick={() => go('Purchase Order#' + item.id)}>
-                        Sell
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
+                {ownedByProduct.slice(0, 8).map((item) => {
+                  const savedSell = sellPriceMap.has(item.id) ? sellPriceMap.get(item.id)! : null
+                  return (
+                    <tr key={item.id}>
+                      <td>
+                        <div className="productcell">
+                          <ProductIcon name={item.name} />
+                          <span>
+                            <b>{item.name}</b>
+                            <small>
+                              {item.game} → {item.category} → {item.subtype}
+                            </small>
+                          </span>
+                        </div>
+                      </td>
+                      <td className="amount">{item.qty}</td>
+                      <td>{php(Math.round(item.totalCost / item.qty), true)}</td>
+                      <td className="amount">{savedSell != null ? php(savedSell, true) : <small>Not set</small>}</td>
+                      <td>
+                        <Button size="sm" variant="default" onClick={() => go('Purchase Order#' + item.id)}>
+                          Sell
+                        </Button>
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
             {!ownedByProduct.length && <Empty>No owned stock yet. Buy stock from Admin to populate your inventory.</Empty>}

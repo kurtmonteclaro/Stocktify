@@ -9,7 +9,7 @@ export async function snapshot(u:any){
   const [shopListings,orders,notifications]=await Promise.all([
    rows(db,`select r.owner_id reseller_id, coalesce(nullif(f.store_name,''),f.name) reseller_name, f.payment_qr_url,
     p.id product_id, p.name product_name, p.description, g.name game, c.name category,
-    min(r.price)::int price, count(r.item_id)::int available,
+    coalesce(ri.sell_price, min(r.price))::int price, count(r.item_id)::int available,
     coalesce(ps.enabled,false) qr_enabled,
     coalesce(ps.gcash_name,'') gcash_name, coalesce(ps.gcash_number,'') gcash_number, coalesce(ps.gcash_qr,'')<>'' has_gcash_qr,
     coalesce(ps.bank_name,'') bank_name, coalesce(ps.bank_account,'') bank_account, coalesce(ps.bank_number,'') bank_number, coalesce(ps.bank_qr,'')<>'' has_bank_qr,
@@ -20,9 +20,10 @@ export async function snapshot(u:any){
     join games g on g.id=p.game_id
     join categories c on c.id=p.category_id
     join profiles f on f.id=r.owner_id
+    left join reseller_instructions ri on ri.owner_id=r.owner_id and ri.product_id=p.id
     left join payment_settings ps on ps.owner_id=r.owner_id
     where r.state='Available' and f.role='RESELLER' and not f.suspended
-    group by r.owner_id, f.store_name, f.name, f.payment_qr_url, p.id, g.name, c.name, ps.enabled, ps.gcash_name, ps.gcash_number, ps.gcash_qr, ps.bank_name, ps.bank_account, ps.bank_number, ps.bank_qr, ps.instructions
+    group by r.owner_id, f.store_name, f.name, f.payment_qr_url, p.id, g.name, c.name, ri.sell_price, ps.enabled, ps.gcash_name, ps.gcash_number, ps.gcash_qr, ps.bank_name, ps.bank_account, ps.bank_number, ps.bank_qr, ps.instructions
     having count(r.item_id)>0
     order by p.name, reseller_name`),
    rows(db,`select o.*, o.total::float8 total, o.owner_id reseller_id, coalesce(nullif(f.store_name,''),f.name) seller_name,
@@ -57,7 +58,7 @@ export async function snapshot(u:any){
   admin?rows(db,'select * from reseller_pricing'):[],
   rows(db,'select * from payment_qr_channels where owner_id=$1 order by slot,created_at',[u.id]),
   admin?[]:rows(db,"select c.* from payment_qr_channels c join profiles p on p.id=c.owner_id where p.role='ADMIN' and c.enabled order by c.slot,c.created_at"),
-  rows(db,'select product_id,instructions,updated_at from reseller_instructions where owner_id=$1',[u.id])
+  rows(db,'select product_id,instructions,sell_price,updated_at from reseller_instructions where owner_id=$1',[u.id])
  ])
  return JSON.parse(JSON.stringify({user:u,paymongoEnabled:Boolean(process.env.PAYMONGO_SECRET_KEY),products,shopListings:[],orders:[...orders,...customers].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)),resellers,stock,notifications,settings:settings||{},merchant:merchant||{},sheet:sheet||null,pricing,qrChannels,merchantQrChannels,instructions,merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
 }

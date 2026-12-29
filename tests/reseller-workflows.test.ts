@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {embedded,one,rows} from '../lib/db'
-import {customerOrder,deliver,releaseCustomerOrder,reserve,saveOrderNotes,saveProduct} from '../lib/commerce'
+import {customerOrder,deliver,releaseCustomerOrder,reserve,saveOrderNotes,saveProduct,shopOrder} from '../lib/commerce'
 
 test('Flow 1-3: Buying Stock (Maya Admin QR) -> Saved Instructions -> 3-stage Customer PO & Delivery Card', async () => {
   const db = await embedded()
@@ -192,4 +192,67 @@ test('Pre-approved reseller orders auto-confirm immediately and notify Admin', a
   )
   assert.equal(adminNotifs.length, 1)
   assert.ok(adminNotifs[0].body.includes(order.id))
+})
+
+test('Reseller default selling price applies to shopOrder while preserving wholesale acquisition cost', async () => {
+  const db = await embedded()
+  const admin = randomUUID()
+  const reseller = randomUUID()
+  const customer = randomUUID()
+
+  await db.query(
+    "insert into profiles(id,name,email,role,pre_approved) values($1,'Admin','admin@test.local','ADMIN',false),($2,'Shop Reseller','seller@test.local','RESELLER',true),($3,'Buyer One','buyer@test.local','CUSTOMER',false)",
+    [admin, reseller, customer],
+  )
+
+  const prod = await db.tx((q) =>
+    saveProduct(q, {
+      name: 'AION 2 – Divines',
+      game: 'AION 2',
+      category: 'Currency',
+      subtype: 'Divines',
+      description: '',
+      cost: 10000,
+      price: 15000,
+      threshold: 2,
+      qty: 2,
+      raw: '(CODE) aion1 : p1\n(CODE) aion2 : p2',
+      formatCredentials: true,
+    }),
+  )
+
+  // Reseller buys 2 units at wholesale 15000 (auto-approved)
+  await db.tx((q) =>
+    reserve(q, reseller, {
+      product: prod.id,
+      qty: 2,
+      method: 'GCash',
+      request: randomUUID(),
+      finalize: true,
+    }),
+  )
+
+  // Reseller sets default selling price to 25000 and default instructions
+  await db.query(
+    'insert into reseller_instructions(owner_id,product_id,instructions,sell_price) values($1,$2,$3,$4)',
+    [reseller, prod.id, 'Redeem in-game within 1 hour.', 25000],
+  )
+
+  // Customer places a shop order -> should charge 25000, record 15000 cost, and attach instructions
+  const order = await db.tx((q) =>
+    shopOrder(q, customer, {
+      request: randomUUID(),
+      reseller,
+      product: prod.id,
+      qty: 1,
+      method: 'GCash',
+      notes: 'Fast delivery please',
+    }),
+  )
+
+  assert.equal(Number(order.total), 25000)
+  assert.equal(order.instructions, 'Redeem in-game within 1 hour.')
+  const item = await one(db, 'select price, cost from customer_order_items where order_id=$1', [order.id])
+  assert.equal(Number(item.price), 25000)
+  assert.equal(Number(item.cost), 15000)
 })

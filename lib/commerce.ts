@@ -216,10 +216,11 @@ export async function shopOrder(q:Query,customerId:string,input:unknown){
  if(previous)return previous
  const stock=await rows(q,`select r.item_id,r.price,p.name from reseller_inventory r join inventory_items i on i.id=r.item_id join products p on i.product_id=p.id where r.owner_id=$1 and p.id=$2 and r.state='Available' order by i.created_at,i.id limit $3 for update of r skip locked`,[seller.id,d.product,d.qty])
  check(stock.length===d.qty,'Insufficient stock from this reseller.',409)
- const unitPrice=Number(stock[0].price)
+ const pref=await one(q,'select sell_price,instructions from reseller_instructions where owner_id=$1 and product_id=$2',[seller.id,d.product])
+ const unitPrice=pref?.sell_price!=null?Number(pref.sell_price):Number(stock[0].price)
  const total=unitPrice*d.qty
  const ps=await one(q,'select instructions from payment_settings where owner_id=$1',[seller.id])
- const o=await one(q,'insert into customer_orders(owner_id,customer_id,buyer,total,discount,method,instructions,notes,request_id) values($1,$2,$3,$4,0,$5,$6,$7,$8) returning *',[seller.id,customerId,buyer.name,total,d.method,ps?.instructions||'',d.notes,d.request])
+ const o=await one(q,'insert into customer_orders(owner_id,customer_id,buyer,total,discount,method,instructions,notes,request_id) values($1,$2,$3,$4,0,$5,$6,$7,$8) returning *',[seller.id,customerId,buyer.name,total,d.method,pref?.instructions||ps?.instructions||'',d.notes,d.request])
  await q.query('insert into customer_order_items values($1,$2,$3,$4,$5,$6)',[o.id,d.product,stock[0].name,d.qty,unitPrice,stock.reduce((n,r)=>n+Number(r.price),0)])
  await q.query("update reseller_inventory set state='Reserved',customer_order=$1 where item_id=any($2::uuid[])",[o.id,stock.map(r=>r.item_id)])
  await notify(q,seller.id,'New customer shop order',o.id+' · '+buyer.name)

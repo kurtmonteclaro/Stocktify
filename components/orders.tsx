@@ -661,6 +661,7 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
   const isAdmin = d.user.role === 'ADMIN'
   const available = d.stock.filter((s) => s.state === 'Available')
   const instrMap = useMemo(() => new Map<string, string>((d.instructions || []).map((r) => [r.product_id, r.instructions || ''])), [d.instructions])
+  const sellPriceMap = useMemo(() => new Map<string, number>((d.instructions || []).filter((r) => r.sell_price != null).map((r) => [r.product_id, Number(r.sell_price)])), [d.instructions])
 
   // Shared product source: Admin sells directly from unsold inventory_items; Reseller sells from reseller_inventory
   const products = useMemo(() => {
@@ -715,7 +716,8 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
   const max = isAdmin ? Number(p?.count || 0) : units.length
 
   const [qty, setQty] = useState(1)
-  const [price, setPrice] = useState(() => (p ? String((Number(p.price) / 100).toFixed(2)) : ''))
+  const initialSellCents = p ? (!isAdmin && sellPriceMap.has(p.id) ? sellPriceMap.get(p.id)! : Number(p.price)) : 0
+  const [price, setPrice] = useState(() => (p ? String((initialSellCents / 100).toFixed(2)) : ''))
   const [discount, setDiscount] = useState('0')
   const [selectedChannelId, setSelectedChannelId] = useState<string>(() => qrChannels[0]?.id || 'cash')
   const [instructions, setInstructions] = useState(() => (p ? instrMap.get(p.id) || '' : ''))
@@ -729,12 +731,13 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
   const [deliveryCard, setDeliveryCard] = useState<Row | null>(null)
   const [paidRef, setPaidRef] = useState('')
 
-  // Sync default instructions & suggested selling price when selected product changes
+  // Sync default instructions & saved default selling price when selected product changes
   useEffect(() => {
     if (!p) return
     setInstructions(instrMap.get(p.id) || '')
-    setPrice(String((Number(p.price) / 100).toFixed(2)))
-  }, [p?.id, instrMap])
+    const defaultSell = !isAdmin && sellPriceMap.has(p.id) ? sellPriceMap.get(p.id)! : Number(p.price)
+    setPrice(String((defaultSell / 100).toFixed(2)))
+  }, [p?.id, isAdmin, instrMap, sellPriceMap])
 
   const selectedChannel = qrChannels.find((c) => c.id === selectedChannelId)
   const methodLabel = selectedChannel ? `${selectedChannel.label} (QR ${selectedChannel.slot})` : 'Cash'

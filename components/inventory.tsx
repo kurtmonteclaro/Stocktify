@@ -316,10 +316,11 @@ function InstructionEditor({productId,initial,act}:{productId:string,initial:str
   </div>
  </div>
 }
-function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder}=ctx,[search,S]=useState(''),[state,set]=useState('Available'),[openInstr,setOpenInstr]=useState<string>('')
+function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder}=ctx,[search,S]=useState(''),[state,set]=useState('Available'),[openInstr,setOpenInstr]=useState<string>(''),[priceTarget,setPriceTarget]=useState<{id:string,name:string,avgCost:number,sellPrice:number|null}|null>(null),[draftSellPrice,setDraftSellPrice]=useState('')
  const purchases=d.orders.filter(o=>o.kind==='Purchase'&&o.delivered),sales=d.orders.filter(o=>o.kind==='Customer'&&['Delivering','Completed'].includes(o.status)),pending=d.orders.filter(o=>o.kind==='Customer'&&['Pending','Waiting for Payment','Paid'].includes(o.status))
  const availableStock=d.stock.filter(s=>s.state==='Available')
  const instrMap=new Map<string,string>((d.instructions||[]).map((r:Row)=>[r.product_id,r.instructions||'']))
+ const sellPriceMap=new Map<string,number>((d.instructions||[]).filter((r:Row)=>r.sell_price!=null).map((r:Row)=>[r.product_id,Number(r.sell_price)]))
 
  type ProductGroup={id:string,name:string,game:string,category:string,subtype:string,qty:number,totalCost:number}
  const productMap=new Map<string,ProductGroup>()
@@ -328,21 +329,11 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder}=ctx,[search,S]=us
   existing.qty+=1;existing.totalCost+=Number(item.price||0)
   productMap.set(item.product_id,existing)
  }
- // Strict hierarchy: Game -> Category -> Sub-type -> Products
- const hierarchy=new Map<string,Map<string,Map<string,ProductGroup[]>>>()
- for(const prod of productMap.values()){
-  if(!hierarchy.has(prod.game))hierarchy.set(prod.game,new Map())
-  const catMap=hierarchy.get(prod.game)!
-  if(!catMap.has(prod.category))catMap.set(prod.category,new Map())
-  const subMap=catMap.get(prod.category)!
-  if(!subMap.has(prod.subtype))subMap.set(prod.subtype,[])
-  subMap.get(prod.subtype)!.push(prod)
- }
 
  const metrics=[['Available inventory',String(availableStock.length),Boxes],['Total purchases',php(purchases.reduce((n,o)=>n+o.net_revenue,0)),ShoppingBag],['Total sales',php(sales.reduce((n,o)=>n+o.total,0)),Wallet],['Actual profit',php(sales.reduce((n,o)=>n+o.total-o.cost,0)),TrendingUp]] as const
- return <><SectionTitle title="My inventory" subtitle="Available stock organized by Game → Category → Sub-type, with saved default delivery instructions."><Button variant="default" onClick={()=>go('Buy Stock')}><ShoppingBag size={15}/>Buy stock</Button><Button onClick={()=>go('Settings#sheet')}><FileSpreadsheet size={15}/>My Google Sheet</Button><Run run={async()=>{const {items}=await act('codes',{});await navigator.clipboard.writeText(items.filter((i:Row)=>i.state==='Available').map((i:Row)=>i.name+(i.secret?' · '+i.secret:'')).join('\n'));ctx.toast('Available inventory copied')}}><Copy size={15}/>Copy inventory</Run></SectionTitle><div className="metrics">{metrics.map(([l,v,i],k)=><Metric key={l} label={l} value={v} foot="All time" icon={i} color={['var(--accent)','var(--muted)','var(--text-secondary)','var(--good)'][k]} index={k} values={[]}/>)}</div>
+ return <><SectionTitle title="My inventory" subtitle="Available stock organized by Game → Category → Sub-type, with default selling prices and saved delivery instructions."><Button variant="default" onClick={()=>go('Buy Stock')}><ShoppingBag size={15}/>Buy stock</Button><Button onClick={()=>go('Settings#sheet')}><FileSpreadsheet size={15}/>My Google Sheet</Button><Run run={async()=>{const {items}=await act('codes',{});await navigator.clipboard.writeText(items.filter((i:Row)=>i.state==='Available').map((i:Row)=>i.name+(i.secret?' · '+i.secret:'')).join('\n'));ctx.toast('Available inventory copied')}}><Copy size={15}/>Copy inventory</Run></SectionTitle><div className="metrics">{metrics.map(([l,v,i],k)=><Metric key={l} label={l} value={v} foot="All time" icon={i} color={['var(--accent)','var(--muted)','var(--text-secondary)','var(--good)'][k]} index={k} values={[]}/>)}</div>
  <section className="panel" style={{marginBottom:17}}>
-  <div className="panelheader"><div><h2><Boxes/>Categorized stock (Game → Category → Sub-type)</h2><p>Expand any game to manage subtypes, edit saved default instructions, or sell</p></div><span className="countpill">{productMap.size}</span></div>
+  <div className="panelheader"><div><h2><Boxes/>Categorized stock (Game → Category → Sub-type)</h2><p>Set default selling prices and delivery instructions per item to auto-fill Customer POs</p></div><span className="countpill">{productMap.size}</span></div>
   <CollapsibleGameGroups
    items={Array.from(productMap.values())}
    getGame={g=>g.game}
@@ -363,13 +354,16 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder}=ctx,[search,S]=us
       {Array.from(subMap.entries()).map(([subName,prods])=><div className="treesub" key={subName}>
        <small className="treesub-label">{subName}</small>
        {prods.map(g=>{
+        const avgCost=Math.round(g.totalCost/g.qty)
+        const savedSell=sellPriceMap.has(g.id)?sellPriceMap.get(g.id)!:null
         const savedText=instrMap.get(g.id)||''
         const isOpen=openInstr===g.id
         return <div className="treeitem" key={g.id}>
          <div className="treeitem-row">
-          <div className="productcell"><ProductIcon name={g.name}/><span><b>{g.name}</b><small>{g.category} → {g.subtype} · Avg cost <span className="tabular">{php(Math.round(g.totalCost/g.qty))}</span></small></span></div>
+          <div className="productcell"><ProductIcon name={g.name}/><span><b>{g.name}</b><small>{g.category} → {g.subtype} · Cost <span className="tabular">{php(avgCost,true)}</span> · Sell <b className="tabular">{savedSell!=null?php(savedSell,true):'Not set'}</b></small></span></div>
           <div className="actions">
            <span className="countpill">{g.qty} avail</span>
+           <Button size="sm" onClick={()=>{setPriceTarget({id:g.id,name:g.name,avgCost,sellPrice:savedSell});setDraftSellPrice(((savedSell??avgCost)/100).toFixed(2))}}><Pencil size={12}/>{savedSell!=null?'Edit sell price':'Set sell price'}</Button>
            <Button size="sm" onClick={()=>setOpenInstr(isOpen?'':g.id)}>{savedText?'Edit instructions':'Add instructions'}</Button>
            <Button size="sm" variant="default" onClick={()=>go('Customer PO#'+g.id)}>Sell <ArrowRight size={12}/></Button>
           </div>
@@ -384,5 +378,20 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder}=ctx,[search,S]=us
    }}
   />
  </section>
+ {priceTarget&&<Dialog title={'Default selling price · '+priceTarget.name} close={()=>setPriceTarget(null)}>
+  <p style={{marginBottom:14}}>This price automatically fills in your Customer POs and your public shop listing for <b>{priceTarget.name}</b>.</p>
+  <Form label="Save default selling price" run={async()=>{await act('saveResellerSellPrice',{product:priceTarget.id,sellPrice:Math.round(Number(draftSellPrice)*100)},'Default selling price saved');setPriceTarget(null)}}>
+   <Field label="Your avg purchase cost (₱)">
+    <input type="number" readOnly disabled className="locked-input" value={(priceTarget.avgCost/100).toFixed(2)}/>
+   </Field>
+   <Field label="Default selling price (₱)">
+    <input type="number" step=".01" min="1" required value={draftSellPrice} onChange={e=>setDraftSellPrice(e.target.value)}/>
+   </Field>
+   <div className="kv wide" style={{borderTop:'1px solid var(--border-subtle)',paddingTop:10}}>
+    <span>Estimated profit / unit</span>
+    <b className={Math.round(Number(draftSellPrice||0)*100)>=priceTarget.avgCost?'positive':'negative'}>{php(Math.round(Number(draftSellPrice||0)*100)-priceTarget.avgCost,true)}</b>
+   </div>
+  </Form>
+ </Dialog>}
  <section className="panel"><div className="toolbar"><SearchBox placeholder="Search your stock…" value={search} set={S}/><select value={state} onChange={e=>set(e.target.value)} aria-label="Stock status"><option>Available</option><option>Reserved</option><option>Sold</option></select></div><div className="tablewrap"><table><thead><tr><th>Product</th><th>Category</th><th>Purchase price</th><th>Order</th><th>Status</th></tr></thead><tbody>{d.stock.filter(i=>i.state===state&&[i.product_name,i.game,i.category,i.subtype].join(' ').toLowerCase().includes(search.toLowerCase())).map(i=><tr key={i.id}><td><div className="productcell"><ProductIcon name={i.product_name}/><span><b>{i.product_name}</b><small>{i.game}</small></span></div></td><td>{i.category} · {i.subtype}</td><td className="amount">{php(i.price)}</td><td><button className="textlink" onClick={()=>openOrder(i.order_id)}>{i.order_id}</button></td><td><Status value={i.state}/></td></tr>)}</tbody></table></div>{!d.stock.length&&<Empty>Your confirmed purchased stock will appear here once approved by the admin.</Empty>}</section><section className="panel formpanel" style={{marginTop:17}}><h2><CircleDollarSign/>Estimated profit</h2><strong className="tabular">{php(pending.reduce((n,o)=>n+o.total-o.cost,0))}</strong><p>From open customer orders</p><h2>Recent orders</h2>{d.orders.slice(0,4).map(o=><button className="listrow" key={o.id} onClick={()=>openOrder(o.id)}>{o.product_name}<span>{o.order_number?`Order #${o.order_number}`:o.id}</span><b className="tabular">{php(o.total)}</b></button>)}</section></>
 }

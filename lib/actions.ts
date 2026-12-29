@@ -25,7 +25,7 @@ export async function action(u:any,op:string,input:unknown){
  return db.tx(async q=>{
   const audit=async(detail:string)=>{await q.query('insert into audit_logs(actor,action,detail) values($1,$2,$3)',[u.id,op,detail])}
   if(['product','updatePrice','import','archive','suspend','preApprove','pricing','approve','reject'].includes(op)){assertRole(u,'ADMIN');await active(q,u.id,'ADMIN')}
-  if(['proof','codes'].includes(op))assertRole(u,'RESELLER')
+  if(['proof','codes','saveResellerSellPrice'].includes(op))assertRole(u,'RESELLER')
   if(['shopOrder','shopPay','shopCancel','resellerQr'].includes(op))assertRole(u,'CUSTOMER')
   if(['payment','qr','cancel','saveQrChannel','deleteQrChannel','customer','customerStatus','releaseCustomerOrder','deliveryCard','saveInstructions','orderNotes'].includes(op))assertRole(u,['ADMIN','RESELLER'])
   if(op==='qrChannelUrl')assertRole(u,['ADMIN','RESELLER','CUSTOMER'])
@@ -57,6 +57,11 @@ export async function action(u:any,op:string,input:unknown){
    case 'saveInstructions':{
     const d=z.object({product:z.uuid(),instructions:z.string().max(4000)}).parse(input)
     await q.query(`insert into reseller_instructions(owner_id,product_id,instructions,updated_at) values($1,$2,$3,now()) on conflict(owner_id,product_id) do update set instructions=excluded.instructions,updated_at=now()`,[u.id,d.product,d.instructions.trim()])
+    return {}
+   }
+   case 'saveResellerSellPrice':{
+    const d=z.object({product:z.uuid(),sellPrice:money.min(100)}).parse(input)
+    await q.query(`insert into reseller_instructions(owner_id,product_id,sell_price,updated_at) values($1,$2,$3,now()) on conflict(owner_id,product_id) do update set sell_price=excluded.sell_price,updated_at=now()`,[u.id,d.product,d.sellPrice])
     return {}
    }
    case 'saveQrChannel':{

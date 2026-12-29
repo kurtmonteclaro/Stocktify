@@ -2774,3 +2774,183 @@ html.dark .stepper > span.done b {
   }
 }
 
+/* Global Tablet & Mobile Responsiveness */
+.kv.total b {
+  white-space: nowrap;
+}
+
+@media (max-width: 1120px) {
+  .restockgrid,
+  .commercegrid,
+  .settingsgrid,
+  .resellergrid {
+    grid-template-columns: 1fr;
+  }
+  .formpanel {
+    max-width: none;
+  }
+  .modulegrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 960px) {
+  .topdate {
+    display: none;
+  }
+  .sidebar {
+    transform: translateX(-105%);
+    width: 248px;
+    z-index: 51;
+    box-shadow: var(--shadow-modal);
+  }
+  .sidebar.open {
+    transform: translateX(0);
+  }
+  .brandrow {
+    justify-content: space-between;
+  }
+  .scrim {
+    display: block;
+    z-index: 50;
+  }
+  .mainarea {
+    margin-left: 0;
+  }
+  .mobileonly {
+    display: inline-grid;
+    place-items: center;
+  }
+  .desktoponly {
+    display: none;
+  }
+  .topbar {
+    height: 54px;
+    padding: 0 16px;
+  }
+  .content {
+    padding: 20px 16px 86px;
+  }
+  .pagehead {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .pagehead .actions {
+    flex-wrap: wrap;
+  }
+  .pagehead .actions:empty {
+    display: none;
+  }
+  .dashboardgrid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .metrics,
+  .summarygrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .metric {
+    padding: 14px;
+  }
+  .toolbar {
+    padding: 12px 16px;
+    gap: 8px;
+  }
+  .search {
+    max-width: none;
+    width: 100%;
+    flex-basis: 100%;
+  }
+  .toolbar select {
+    flex: 1;
+    min-width: 130px;
+  }
+  .bottomnav {
+    display: flex;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 35;
+    background: var(--topbar);
+    backdrop-filter: blur(12px);
+    border-top: 1px solid var(--border);
+    justify-content: space-around;
+    padding: 8px 6px max(8px, env(safe-area-inset-bottom));
+  }
+  .bottomnav button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 500;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+  }
+  .bottomnav .current {
+    color: var(--accent);
+  }
+  .toast {
+    bottom: 72px;
+    max-width: 92%;
+    width: max-content;
+  }
+}
+
+@media (max-width: 640px) {
+  .formgrid {
+    grid-template-columns: 1fr;
+  }
+  .wide {
+    grid-column: auto;
+  }
+  .formpanel {
+    padding: 16px;
+  }
+  .settings-card-body {
+    padding: 18px;
+  }
+  .settings-card-foot {
+    padding: 12px 18px;
+  }
+  .settings-row {
+    align-items: flex-start;
+  }
+  .modulegrid,
+  .cataloggrid {
+    grid-template-columns: 1fr;
+  }
+  .cataloggrid {
+    padding: 12px 14px 16px;
+  }
+  .gameacc-wrap {
+    padding: 10px 14px 16px;
+  }
+  .modal {
+    padding: 18px;
+    width: calc(100% - 20px);
+  }
+  .landing-nav-inner {
+    padding: 0 14px;
+  }
+  .landing-nav-right .btn {
+    padding: 7px 10px;
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+

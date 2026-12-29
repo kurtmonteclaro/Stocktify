@@ -96,7 +96,36 @@ export function RoleOnboarding({email,name}:{email:string,name:string}){
  </section></main>
 }
 
-export function Mfa(){const [factor,F]=useState(''),[qr,Q]=useState(''),[msg,M]=useState('')
- return <div className="mfa"><Run run={async()=>{const a=browser().auth.mfa;const {data,error}=await a.listFactors();if(error)throw error
- if(data.totp.length){F(data.totp[0].id);M('Enter the current authenticator code.')}else{const {data:r,error}=await a.enroll({factorType:'totp',friendlyName:'StockPulse '+Date.now()});if(error)throw error;F(r.id);Q(r.totp.qr_code);M('Scan this QR in your authenticator app.')}}}>Verify with authenticator</Run>{msg&&<p>{msg}</p>}{qr&&<img className="paymentqr" src={qr} alt="Authenticator enrollment QR"/>}{factor&&<Form label="Verify code" run={async f=>{const {error}=await browser().auth.mfa.challengeAndVerify({factorId:factor,code:z.string().regex(/^\d{6}$/).parse(val(f,'code'))});if(error)throw error;Q('');F('');M('Identity verified. You can save your payment settings.')}}><Field label="Six-digit authenticator code"><input name="code" inputMode="numeric" pattern="[0-9]{6}" required/></Field></Form>}</div>
+export function Mfa(){
+ const [factor,F]=useState(''),[qr,Q]=useState(''),[msg,M]=useState(''),[busy,B]=useState(false),[err,E]=useState('')
+ async function startMfa(){
+  B(true);E('')
+  try{
+   const a=browser().auth.mfa
+   const {data,error}=await a.listFactors()
+   if(error)throw error
+   if(data.totp.length){F(data.totp[0].id);M('Enter the current 6-digit code from your authenticator app.')}
+   else{const {data:r,error}=await a.enroll({factorType:'totp',friendlyName:'StockPulse '+Date.now()});if(error)throw error;F(r.id);Q(r.totp.qr_code);M('Scan this QR in your authenticator app, then enter the 6-digit code.')}
+  }catch(e){E((e as Error).message)}
+  finally{B(false)}
+ }
+ return <section className="panel settings-card">
+  <div className="settings-card-body">
+   <div className="settings-row">
+    <div>
+     <h3>Two-Factor Authentication</h3>
+     <p>Verify with an authenticator app before updating sensitive payment settings.</p>
+    </div>
+    <button type="button" className="btn outline settings-btn" disabled={busy} onClick={startMfa}>Verify with authenticator</button>
+   </div>
+   {err&&<p role="alert" className="formerror" style={{marginTop:12}}>{err}</p>}
+   {msg&&<p className="notice" style={{marginTop:14}}>{msg}</p>}
+   {qr&&<img className="paymentqr" src={qr} alt="Authenticator enrollment QR"/>}
+   {factor&&<div style={{marginTop:14}}>
+    <Form label="Verify code" run={async f=>{const {error}=await browser().auth.mfa.challengeAndVerify({factorId:factor,code:z.string().regex(/^\d{6}$/).parse(val(f,'code'))});if(error)throw error;Q('');F('');M('Identity verified. You can now save payment settings.')}}>
+     <Field label="Six-digit authenticator code" wide><input name="code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required/></Field>
+    </Form>
+   </div>}
+  </div>
+ </section>
 }

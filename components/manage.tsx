@@ -1,6 +1,6 @@
 'use client'
 import {useEffect,useState} from 'react'
-import {ArrowRight,ChartNoAxesColumnIncreasing,Download,ExternalLink,FileSpreadsheet,Link2,Plus,QrCode,Settings2,ShieldCheck,Trash2,UserRound} from 'lucide-react'
+import {ArrowRight,ChartNoAxesColumnIncreasing,Download,ExternalLink,FileSpreadsheet,Link2,LogOut,Plus,QrCode,Settings2,ShieldCheck,Trash2,UserRound} from 'lucide-react'
 import {type Ctx,type Row,Field,SearchBox,SectionTitle,Status,Empty,csv,date,php,upload} from './shared'
 import {Dialog} from './ui/dialog'
 import {Button} from './ui/button'
@@ -97,7 +97,9 @@ function QrChannelsManager({d,act,admin}:{d:Ctx['d'],act:Ctx['act'],admin:boolea
  </section>
 }
 
-export function Settings(ctx:Ctx&{showSheet?:boolean}){const {d,act}=ctx,[sheet,S]=useState(!!ctx.showSheet),admin=d.user.role==='ADMIN',isReseller=d.user.role==='RESELLER',isCustomer=d.user.role==='CUSTOMER',s=d.settings,[previews,setPreviews]=useState<{gcash?:string,bank?:string}>({})
+export function Settings(ctx:Ctx&{showSheet?:boolean}){
+ const {d,act}=ctx,[sheet,S]=useState(!!ctx.showSheet),[savingProfile,setSavingProfile]=useState(false),[profileErr,setProfileErr]=useState(''),[signingOut,setSigningOut]=useState(false)
+ const admin=d.user.role==='ADMIN',isReseller=d.user.role==='RESELLER',isCustomer=d.user.role==='CUSTOMER',s=d.settings,[previews,setPreviews]=useState<{gcash?:string,bank?:string}>({})
  useEffect(()=>{
   if(isCustomer)return
   let live=true
@@ -114,15 +116,86 @@ export function Settings(ctx:Ctx&{showSheet?:boolean}){const {d,act}=ctx,[sheet,
   load().catch(()=>{})
   return()=>{live=false}
  },[isCustomer,s.gcash_qr,s.bank_qr])
- return <><SectionTitle title="Settings" subtitle={isCustomer?'Manage your customer profile and account details.':'Manage your account, labeled QR channels, and integrations.'}/><div className="settingsgrid"><section className="panel formpanel"><h2><UserRound/>Account details</h2><div className="kv"><span>Role</span><span className="rolebadge"><ShieldCheck size={12}/>{admin?'Administrator':isCustomer?'Customer':'Reseller'}</span></div><div className="kv"><span>Email</span><b>{d.user.email}</b></div><Form label="Save profile" run={async f=>{await act('name',{name:val(f,'name'),...(!isCustomer?{vouchUrl:val(f,'vouchUrl')}:{}),...(isReseller?{storeName:val(f,'storeName'),paymentQrUrl:val(f,'paymentQrUrl')}:{})},'Profile updated')}}><Field label="Display name" wide><input name="name" required defaultValue={d.user.name}/></Field>{isReseller&&<Field label="Store name" wide><input name="storeName" maxLength={120} defaultValue={d.user.store_name||''} placeholder="Your public reseller store name"/></Field>}{!isCustomer&&<Field label="Default Link for Vouch (auto-fills Customer PO)" wide><input type="url" name="vouchUrl" maxLength={500} defaultValue={d.user.vouch_url||''} placeholder="https://facebook.com/... or https://vouch..."/></Field>}{isReseller&&<Field label="Fallback payment QR URL (optional)" wide><input type="url" name="paymentQrUrl" maxLength={500} defaultValue={d.user.payment_qr_url||''} placeholder="https://..."/></Field>}</Form>{Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL)&&<Mfa/>}<Run run={async()=>{await fetch('/api/auth/logout',{method:'POST'});location.assign('/login')}}>Sign out</Run>
- {isReseller&&<Button onClick={()=>S(true)}><FileSpreadsheet size={16}/>My Google Sheet &amp; account</Button>}</section>
- {!isCustomer&&<section className="panel formpanel"><h2><Settings2/>{admin?'Legacy merchant payment settings':'Legacy customer payment channels'}</h2><p>{admin?'Default receiving accounts & instructions.':'Default receiving accounts & instructions.'}</p><Form run={async f=>{const input:Row={enabled:f.get('enabled')==='on'};for(const k of ['gcash_name','gcash_number','bank_name','bank_account','bank_number','instructions'])input[k]=val(f,k)
- for(const k of ['gcash_qr','bank_qr']){const file=f.get(k) as File;input[k]=file?.size?await upload(file,'qr'):s[k]||''}await act('settings',input,'Payment settings saved')}}>
- <label className="check wide"><input name="enabled" type="checkbox" defaultChecked={s.enabled}/>Enable {admin?'manual QR payments for resellers':'my customer payment QR at checkout'}</label>
- {([['gcash_name','GCash account name'],['gcash_number','GCash mobile number'],['gcash_qr','Official GCash QR'],['bank_name','Bank name'],['bank_account','Bank account name'],['bank_number','Bank account number'],['bank_qr','Official bank QR']] as const).map(([k,l])=><Field key={k} label={l+(k.endsWith('qr')&&s[k]?' · uploaded':'')} wide={k.endsWith('qr')}>{k.endsWith('qr')?<><input type="file" name={k} accept="image/png,image/jpeg,image/webp"/>{previews[k==='gcash_qr'?'gcash':'bank']&&<img className="qrpreview" src={previews[k==='gcash_qr'?'gcash':'bank']} alt={l+' preview'}/>}</>:<input name={k} defaultValue={s[k]||''}/>}</Field>)}<Field label="Payment instructions" wide><textarea name="instructions" defaultValue={s.instructions}/></Field></Form></section>}
- {!isCustomer&&<QrChannelsManager d={d} act={act} admin={admin}/>}
+
+ async function onSaveProfile(e:React.FormEvent<HTMLFormElement>){
+  e.preventDefault()
+  if(savingProfile)return
+  const f=new FormData(e.currentTarget)
+  setSavingProfile(true);setProfileErr('')
+  try{
+   await act('name',{name:val(f,'name'),...(!isCustomer?{vouchUrl:val(f,'vouchUrl')}:{}),...(isReseller?{storeName:val(f,'storeName'),paymentQrUrl:val(f,'paymentQrUrl')}:{})},'Profile updated')
+  }catch(err){setProfileErr((err as Error).message)}
+  finally{setSavingProfile(false)}
+ }
+
+ async function onSignOut(){
+  setSigningOut(true)
+  try{await fetch('/api/auth/logout',{method:'POST'});location.assign('/login')}
+  finally{setSigningOut(false)}
+ }
+
+ const accountStack=<div className="settings-stack">
+  {/* Account Details Card */}
+  <form className="panel settings-card" onSubmit={onSaveProfile}>
+   <div className="settings-card-body">
+    <h2 style={{marginBottom:16}}><UserRound/>Account details</h2>
+    <div className="kv"><span>Role</span><span className="rolebadge"><ShieldCheck size={12}/>{admin?'Administrator':isCustomer?'Customer':'Reseller'}</span></div>
+    <div className="kv" style={{marginBottom:18}}><span>Email</span><b>{d.user.email}</b></div>
+    <div className="formgrid">
+     <Field label="Display name" wide><input name="name" required defaultValue={d.user.name}/></Field>
+     {isReseller&&<Field label="Store name" wide><input name="storeName" maxLength={120} defaultValue={d.user.store_name||''} placeholder="Your public reseller store name"/></Field>}
+     {!isCustomer&&<Field label="Default Link for Vouch (auto-fills Customer PO)" wide><input type="url" name="vouchUrl" maxLength={500} defaultValue={d.user.vouch_url||''} placeholder="https://..."/></Field>}
+     {isReseller&&<Field label="Fallback payment QR URL (optional)" wide><input type="url" name="paymentQrUrl" maxLength={500} defaultValue={d.user.payment_qr_url||''} placeholder="https://..."/></Field>}
+    </div>
+    {profileErr&&<p className="formerror" role="alert" style={{marginTop:12}}>{profileErr}</p>}
+   </div>
+   <div className="settings-card-foot">
+    <Button type="submit" variant="default" className="settings-btn" disabled={savingProfile}>{savingProfile?'Saving…':'Save profile'}</Button>
+   </div>
+  </form>
+
+  {/* Security Section (Separate Card) */}
+  {Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL)&&<Mfa/>}
+
+  {/* Google Sheet Integration (Reseller only) */}
+  {isReseller&&<section className="panel settings-card">
+   <div className="settings-card-body">
+    <div className="settings-row">
+     <div>
+      <h3>Google Sheet sync</h3>
+      <p>Export inventory, customer orders, and profit to a private Google Sheet.</p>
+     </div>
+     <Button className="settings-btn" onClick={()=>S(true)}><FileSpreadsheet size={15}/>My Google Sheet</Button>
+    </div>
+   </div>
+  </section>}
+
+  {/* Session / Sign Out Card */}
+  <section className="panel settings-card">
+   <div className="settings-card-body">
+    <div className="settings-row">
+     <div>
+      <h3>Session</h3>
+      <p>Sign out of your StockPulse account on this device.</p>
+     </div>
+     <button type="button" className="btn-danger-outline settings-btn" disabled={signingOut} onClick={onSignOut}><LogOut size={14}/>{signingOut?'Signing out…':'Sign out'}</button>
+    </div>
+   </div>
+  </section>
  </div>
- {sheet&&<Dialog title="My Google Sheet & account" close={()=>S(false)}><div className="kv"><span>Reseller</span><b>{d.user.name}</b></div><div className="kv"><span>Google email</span><b>{d.sheet?.email||'Awaiting connection'}</b></div><p>Sync inventory, orders, revenue, expenses, and profit to a private spreadsheet.</p><div className="actionbar"><a className="btn outline" href="/api/sheets/connect"><Link2 size={14}/>{d.sheet?'Reconnect Google account':'Continue with Google · Connect sheet'}</a>{d.sheet&&<><a className="btn outline" href={'https://docs.google.com/spreadsheets/d/'+d.sheet.sheet_id} target="_blank" rel="noreferrer">Open my sheet <ExternalLink size={14}/></a><Run primary run={()=>act('sync',{},'Spreadsheet synced')}>Sync now</Run></>}</div></Dialog>}</>
+
+ return <>
+  <SectionTitle title="Settings" subtitle={isCustomer?'Manage your account details, security, and active session.':'Manage your account, security, labeled QR channels, and integrations.'}/>
+  {isCustomer?<div className="settings-narrow">{accountStack}</div>:<div className="settingsgrid">
+   {accountStack}
+   <section className="panel formpanel"><h2><Settings2/>{admin?'Legacy merchant payment settings':'Legacy customer payment channels'}</h2><p>Default receiving accounts and payment instructions.</p><Form run={async f=>{const input:Row={enabled:f.get('enabled')==='on'};for(const k of ['gcash_name','gcash_number','bank_name','bank_account','bank_number','instructions'])input[k]=val(f,k)
+    for(const k of ['gcash_qr','bank_qr']){const file=f.get(k) as File;input[k]=file?.size?await upload(file,'qr'):s[k]||''}await act('settings',input,'Payment settings saved')}}>
+    <label className="check wide"><input name="enabled" type="checkbox" defaultChecked={s.enabled}/>Enable {admin?'manual QR payments for resellers':'my customer payment QR at checkout'}</label>
+    {([['gcash_name','GCash account name'],['gcash_number','GCash mobile number'],['gcash_qr','Official GCash QR'],['bank_name','Bank name'],['bank_account','Bank account name'],['bank_number','Bank account number'],['bank_qr','Official bank QR']] as const).map(([k,l])=><Field key={k} label={l+(k.endsWith('qr')&&s[k]?' · uploaded':'')} wide={k.endsWith('qr')}>{k.endsWith('qr')?<><input type="file" name={k} accept="image/png,image/jpeg,image/webp"/>{previews[k==='gcash_qr'?'gcash':'bank']&&<img className="qrpreview" src={previews[k==='gcash_qr'?'gcash':'bank']} alt={l+' preview'}/>}</>:<input name={k} defaultValue={s[k]||''}/>}</Field>)}<Field label="Payment instructions" wide><textarea name="instructions" defaultValue={s.instructions}/></Field></Form></section>
+   <QrChannelsManager d={d} act={act} admin={admin}/>
+  </div>}
+  {sheet&&<Dialog title="My Google Sheet & account" close={()=>S(false)}><div className="kv"><span>Reseller</span><b>{d.user.name}</b></div><div className="kv"><span>Google email</span><b>{d.sheet?.email||'Awaiting connection'}</b></div><p>Sync inventory, orders, revenue, expenses, and profit to a private spreadsheet.</p><div className="actionbar"><a className="btn outline" href="/api/sheets/connect"><Link2 size={14}/>{d.sheet?'Reconnect Google account':'Continue with Google · Connect sheet'}</a>{d.sheet&&<><a className="btn outline" href={'https://docs.google.com/spreadsheets/d/'+d.sheet.sheet_id} target="_blank" rel="noreferrer">Open my sheet <ExternalLink size={14}/></a><Run primary run={()=>act('sync',{},'Spreadsheet synced')}>Sync now</Run></>}</div></Dialog>}
+ </>
 }
 export function Resellers(ctx:Ctx){const {d,act}=ctx,[search,S]=useState(''),[id,I]=useState('');const list=d.resellers.map(r=>({...r,spend:d.orders.filter(o=>o.owner_id===r.id&&o.delivered).reduce((n,o)=>n+o.net_revenue,0)} as Row)).sort((a,b)=>b.spend-a.spend),r=list.find(v=>v.id===id)
  return <><SectionTitle title="Resellers" subtitle="Review reseller rankings, spending, and account access."/><section className="panel"><div className="toolbar"><SearchBox placeholder="Search resellers…" value={search} set={S}/></div><div className="tablewrap"><table><thead><tr>{['Rank','Reseller','Joined','Total spending','Status',''].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{list.map((v,i)=>({...v,rank:i+1}) as Row).filter(v=>(v.name+' '+v.email).toLowerCase().includes(search.toLowerCase())).map(v=><tr key={v.id}><td>#{v.rank}</td><td><b>{v.name}</b><small>{v.email}</small></td><td>{date(v.created_at,true)}</td><td>{php(v.spend)}</td><td><Status value={v.suspended?'Suspended':'Active'}/></td><td><Button size="sm" onClick={()=>I(v.id)}>Manage <ArrowRight size={12}/></Button></td></tr>)}</tbody></table></div>{!list.length&&<Empty>No registered resellers yet.</Empty>}</section>

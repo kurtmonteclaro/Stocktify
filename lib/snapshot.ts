@@ -42,7 +42,7 @@ export async function snapshot(u:any){
   return JSON.parse(JSON.stringify({user:u,paymongoEnabled:false,products:[],shopListings,orders,resellers:[],stock:[],notifications,settings:{},merchant:{},sheet:null,pricing:[],merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
  }
 
- const [products,orders,customers,resellers,stock,notifications,settings,merchant,sheet,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatPeers,chatMessages]=await Promise.all([
+ const [products,orders,customers,resellers,stock,notifications,settings,merchant,sheet,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatPeers,chatMessages,messagePresets]=await Promise.all([
   rows(db,`select p.id,p.name,p.description,p.archived,p.threshold,p.min_units,p.max_units,g.name game,c.name category,s.name subtype,coalesce(r.price,p.price) price,${admin?'p.cost,':''}
    count(i.id) filter(where state='Available')::int available,${admin?"count(i.id) filter(where state='Reserved')::int reserved,count(i.id) filter(where state='Sold')::int sold,coalesce(sum(i.cost) filter(where state<>'Sold'),0)::float8 capital,":''}p.created_at
    from products p join games g on g.id=p.game_id join categories c on c.id=p.category_id join subtypes s on s.id=p.subtype_id left join reseller_pricing r on r.product_id=p.id and r.owner_id=$1 left join inventory_items i on i.product_id=p.id
@@ -77,7 +77,8 @@ export async function snapshot(u:any){
    left join payments pay on pay.order_id=po.id
    where m.room_type='group' or m.sender_id=$1 or m.recipient_id=$1
    order by m.created_at desc limit 200
-  ) sub order by created_at asc`,[u.id])
+  ) sub order by created_at asc`,[u.id]),
+  rows(db,'select id,label,body,created_at from reseller_message_presets where owner_id=$1 order by created_at desc',[u.id])
  ])
- return JSON.parse(JSON.stringify({user:u,paymongoEnabled:Boolean(process.env.PAYMONGO_SECRET_KEY),products,shopListings:[],orders:[...orders,...customers].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)),resellers,stock,notifications,settings:settings||{},merchant:merchant||{},sheet:sheet||null,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatPeers,chatMessages,merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
+ return JSON.parse(JSON.stringify({user:u,paymongoEnabled:Boolean(process.env.PAYMONGO_SECRET_KEY),products,shopListings:[],orders:[...orders,...customers].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)),resellers,stock,notifications,settings:settings||{},merchant:merchant||{},sheet:sheet||null,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatPeers,chatMessages,messagePresets,merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
 }

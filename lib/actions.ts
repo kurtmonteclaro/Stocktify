@@ -27,7 +27,7 @@ export async function action(u:any,op:string,input:unknown){
   if(['product','updatePrice','import','archive','suspend','preApprove','pricing','approve','reject','replaceDefective','refundDefective','defectiveNotes'].includes(op)){assertRole(u,'ADMIN');await active(q,u.id,'ADMIN')}
   if(['proof','codes','saveResellerSellPrice','reportDefective','updateResellerStockItem','saveGalleryImage','deleteGalleryImage','galleryImageUrl'].includes(op))assertRole(u,'RESELLER')
   if(['shopOrder','shopPay','shopCancel','resellerQr'].includes(op))assertRole(u,'CUSTOMER')
-  if(['payment','qr','cancel','saveQrChannel','deleteQrChannel','customer','customerStatus','releaseCustomerOrder','deliveryCard','saveInstructions','orderNotes','chatSend'].includes(op))assertRole(u,['ADMIN','RESELLER'])
+  if(['payment','qr','cancel','saveQrChannel','deleteQrChannel','customer','customerStatus','releaseCustomerOrder','deliveryCard','saveInstructions','orderNotes','chatSend','saveMessagePreset','deleteMessagePreset'].includes(op))assertRole(u,['ADMIN','RESELLER'])
   if(op==='qrChannelUrl')assertRole(u,['ADMIN','RESELLER','CUSTOMER'])
   switch(op){
    case 'product':{const p=await saveProduct(q,input);await audit(p.id);return p}
@@ -52,6 +52,20 @@ export async function action(u:any,op:string,input:unknown){
    case 'customer':return customerOrder(q,u.id,input)
    case 'orderNotes':return saveOrderNotes(q,u.id,input)
    case 'chatSend':return sendChatMessage(q,u.id,input)
+   case 'saveMessagePreset':{
+    const d=z.object({id:z.uuid().optional(),label:z.string().trim().min(1,'Enter a preset label.').max(80),body:z.string().trim().min(1,'Enter a message body.').max(2000)}).strict().parse(input)
+    if(d.id){
+     const row=await one(q,'update reseller_message_presets set label=$2,body=$3 where id=$1 and owner_id=$4 returning *',[d.id,d.label,d.body,u.id])
+     check(row,'Message preset unavailable.',404)
+     return row
+    }
+    return one(q,'insert into reseller_message_presets(owner_id,label,body) values($1,$2,$3) returning *',[u.id,d.label,d.body])
+   }
+   case 'deleteMessagePreset':{
+    const {id}=z.object({id:z.uuid()}).parse(input)
+    await q.query('delete from reseller_message_presets where id=$1 and owner_id=$2',[id,u.id])
+    return {}
+   }
    case 'customerStatus':{const d=z.object({id:orderId,status:z.enum(['Paid','Completed','Cancelled']),reference:text}).parse(input);await customerStatus(q,u.id,d.id,d.status,d.reference);return {}}
    case 'releaseCustomerOrder':{const d=z.object({id:orderId,reference:text.optional().default('')}).parse(input);return releaseCustomerOrder(q,u.id,d.id,d.reference)}
    case 'deliveryCard':{const {id}=idSchema.parse(input);return getDeliveryCard(q,u.id,id)}

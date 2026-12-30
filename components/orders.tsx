@@ -871,7 +871,11 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
   const [discount, setDiscount] = useState('0')
   const [selectedChannelId, setSelectedChannelId] = useState<string>(() => qrChannels[0]?.id || 'cash')
   const [instructions, setInstructions] = useState(() => (p ? instrMap.get(p.id) || '' : ''))
+  const [customMsg, setCustomMsg] = useState('')
+  const [presetLabel, setPresetLabel] = useState('')
+  const [savingPreset, setSavingPreset] = useState(false)
   const [vouchUrl, setVouchUrl] = useState(d.user.vouch_url || '')
+  const messagePresets = d.messagePresets || []
   const [qrUrl, setQrUrl] = useState('')
   const [qrDialog, setQrDialog] = useState('')
   const [request, setRequest] = useState(() => crypto.randomUUID())
@@ -934,6 +938,8 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
       setQty(1)
     }
     setDiscount('0')
+    setCustomMsg('')
+    setPresetLabel('')
     setActiveOrderId('')
     setDeliveryCard(null)
     setPaidRef('')
@@ -1213,7 +1219,7 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                       buyer: val(f, 'buyer'),
                       method: methodLabel,
                       instructions,
-                      notes: val(f, 'notes'),
+                      notes: customMsg,
                       vouchUrl,
                       qrChannelId: selectedChannel?.id || null,
                       stageFlow: true,
@@ -1340,6 +1346,26 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                   </div>
                 </div>
 
+                {messagePresets.length > 0 && (
+                  <div className="field wide">
+                    <span>Message presets (1-click fill)</span>
+                    <div className="actions" style={{ flexWrap: 'wrap', gap: 6 }}>
+                      {messagePresets.map((preset) => (
+                        <Button
+                          key={preset.id}
+                          type="button"
+                          size="sm"
+                          variant={customMsg === preset.body ? 'default' : 'outline'}
+                          onClick={() => setCustomMsg(customMsg === preset.body ? '' : preset.body)}
+                          title={preset.body}
+                        >
+                          {preset.label}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="field wide">
                   <button type="button" className="textlink" onClick={() => setShowExtras((v) => !v)}>
                     {showExtras ? 'Hide optional note / instructions / vouch link' : '+ Optional: custom message, instructions, vouch link'}
@@ -1351,8 +1377,40 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                     <Field label="Instructions (auto-filled)" wide>
                       <textarea rows={2} value={instructions} onChange={(e) => setInstructions(e.target.value)} />
                     </Field>
-                    <Field label="Custom message (optional)" wide>
-                      <textarea name="notes" rows={2} placeholder="Thank you note for buyer" />
+                    <Field label="Custom message (inserted directly in delivery card)" wide>
+                      <textarea
+                        rows={2}
+                        value={customMsg}
+                        onChange={(e) => setCustomMsg(e.target.value)}
+                        placeholder="Thank you note or reminder for buyer"
+                      />
+                      <div style={{ display: 'flex', gap: 6, marginTop: 6, alignItems: 'center' }}>
+                        <input
+                          type="text"
+                          value={presetLabel}
+                          onChange={(e) => setPresetLabel(e.target.value)}
+                          placeholder="Preset name (e.g. Thank you)"
+                          style={{ flex: 1, fontSize: 12, padding: '5px 8px' }}
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={savingPreset || !customMsg.trim() || !presetLabel.trim()}
+                          onClick={async () => {
+                            setSavingPreset(true)
+                            try {
+                              await act('saveMessagePreset', { label: presetLabel.trim(), body: customMsg.trim() }, 'Message preset saved')
+                              setPresetLabel('')
+                            } catch (e: any) {
+                              toast(e.message || 'Could not save preset')
+                            } finally {
+                              setSavingPreset(false)
+                            }
+                          }}
+                        >
+                          Save as preset
+                        </Button>
+                      </div>
                     </Field>
                     <Field label="Link for Vouch (optional)" wide>
                       <input type="url" value={vouchUrl} onChange={(e) => setVouchUrl(e.target.value)} placeholder="https://..." />

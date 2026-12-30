@@ -1,6 +1,6 @@
 'use client'
 import {useEffect,useState} from 'react'
-import {ArrowRight,ChartNoAxesColumnIncreasing,Download,ExternalLink,FileSpreadsheet,Link2,LogOut,Plus,QrCode,Settings2,ShieldCheck,Trash2,UserRound} from 'lucide-react'
+import {ArrowRight,ChartNoAxesColumnIncreasing,Download,ExternalLink,FileSpreadsheet,Link2,LogOut,MessageSquareText,Plus,QrCode,Settings2,ShieldCheck,Trash2,UserRound} from 'lucide-react'
 import {type Ctx,type Row,Field,SearchBox,SectionTitle,Status,Empty,csv,date,php,upload} from './shared'
 import {Dialog} from './ui/dialog'
 import {Button} from './ui/button'
@@ -99,6 +99,41 @@ function QrChannelsManager({d,act,admin}:{d:Ctx['d'],act:Ctx['act'],admin:boolea
  </section>
 }
 
+function MessagePresetsManager({d,act}:{d:Ctx['d'],act:Ctx['act']}){
+ const presets=d.messagePresets||[]
+ const [adding,setAdding]=useState(false)
+ const [editing,setEditing]=useState<Row|null>(null)
+
+ return <section className="panel formpanel" style={{gridColumn:'1 / -1',maxWidth:'none'}}>
+  <div className="receiptbrand" style={{marginBottom:12}}>
+   <div>
+    <h2><MessageSquareText/>Saved custom message presets ({presets.length})</h2>
+    <p>Save reusable messages to insert with 1 click when creating Customer Purchase Orders.</p>
+   </div>
+   <Button variant="default" size="sm" onClick={()=>{setEditing(null);setAdding(true)}}><Plus size={14}/>Add preset</Button>
+  </div>
+  {presets.length>0?<div className="cataloggrid" style={{padding:'6px 0 0'}}>
+   {presets.map(p=><div className="catalogcard" key={p.id}>
+    <b style={{fontSize:14}}>{p.label}</b>
+    <p style={{fontSize:12.5,color:'var(--text-secondary)',whiteSpace:'pre-wrap',margin:'6px 0 10px'}}>{p.body}</p>
+    <div className="actionbar" style={{marginTop:'auto'}}>
+     <Button size="sm" onClick={()=>{setEditing(p);setAdding(true)}}>Edit</Button>
+     <Run run={()=>act('deleteMessagePreset',{id:p.id},'Message preset deleted')}><Trash2 size={13}/>Remove</Run>
+    </div>
+   </div>)}
+  </div>:<Empty>No saved message presets yet. Add your go-to thank-you or warranty message above.</Empty>}
+  {adding&&<Dialog title={editing?'Edit message preset':'Add custom message preset'} close={()=>{setAdding(false);setEditing(null)}}>
+   <Form label="Save preset" run={async f=>{
+    await act('saveMessagePreset',{...(editing?.id?{id:editing.id}:{}),label:val(f,'label'),body:val(f,'body')},'Message preset saved')
+    setAdding(false);setEditing(null)
+   }}>
+    <Field label="Preset label" wide><input name="label" required maxLength={80} defaultValue={editing?.label||''} placeholder="e.g. Thank you, Warranty note, Fast vouch"/></Field>
+    <Field label="Message text" wide><textarea name="body" required rows={4} maxLength={2000} defaultValue={editing?.body||''} placeholder="Inserted directly into your delivery card…"/></Field>
+   </Form>
+  </Dialog>}
+ </section>
+}
+
 export function Settings(ctx:Ctx&{showSheet?:boolean}){
  const {d,act}=ctx,[sheet,S]=useState(!!ctx.showSheet),[savingProfile,setSavingProfile]=useState(false),[profileErr,setProfileErr]=useState(''),[signingOut,setSigningOut]=useState(false)
  const admin=d.user.role==='ADMIN',isReseller=d.user.role==='RESELLER',isCustomer=d.user.role==='CUSTOMER',s=d.settings,[previews,setPreviews]=useState<{gcash?:string,bank?:string}>({})
@@ -192,6 +227,7 @@ export function Settings(ctx:Ctx&{showSheet?:boolean}){
     <label className="check wide"><input name="enabled" type="checkbox" defaultChecked={s.enabled}/>Enable {admin?'manual QR payments for resellers':'my customer payment QR at checkout'}</label>
     {([['gcash_name','GCash account name'],['gcash_number','GCash mobile number'],['gcash_qr','Official GCash QR'],['bank_name','Bank name'],['bank_account','Bank account name'],['bank_number','Bank account number'],['bank_qr','Official bank QR']] as const).map(([k,l])=><Field key={k} label={l+(k.endsWith('qr')&&s[k]?' · uploaded':'')} wide={k.endsWith('qr')}>{k.endsWith('qr')?<><input type="file" name={k} accept="image/png,image/jpeg,image/webp"/>{previews[k==='gcash_qr'?'gcash':'bank']&&<img className="qrpreview" src={previews[k==='gcash_qr'?'gcash':'bank']} alt={l+' preview'}/>}</>:<input name={k} defaultValue={s[k]||''}/>}</Field>)}<Field label="Payment instructions" wide><textarea name="instructions" defaultValue={s.instructions}/></Field></Form></section>
    <QrChannelsManager d={d} act={act} admin={admin}/>
+   <MessagePresetsManager d={d} act={act}/>
   </div>}
   {sheet&&<Dialog title="My Google Sheet & account" close={()=>S(false)}><div className="kv"><span>Reseller</span><b>{d.user.name}</b></div><div className="kv"><span>Google email</span><b>{d.sheet?.email||'Awaiting connection'}</b></div><p>Sync inventory, orders, revenue, expenses, and profit to a private spreadsheet.</p><div className="actionbar"><a className="btn outline" href="/api/sheets/connect"><Link2 size={14}/>{d.sheet?'Reconnect Google account':'Continue with Google · Connect sheet'}</a>{d.sheet&&<><a className="btn outline" href={'https://docs.google.com/spreadsheets/d/'+d.sheet.sheet_id} target="_blank" rel="noreferrer">Open my sheet <ExternalLink size={14}/></a><Run primary run={()=>act('sync',{},'Spreadsheet synced')}>Sync now</Run></>}</div></Dialog>}
  </>

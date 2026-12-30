@@ -527,9 +527,10 @@ test('Chat supports Group & Private DM and attaches pending order for Admin appr
   const custDm = await db.tx((q) => sendChatMessage(q, customer, { roomType: 'dm', recipientId: reseller, body: 'Is POE 2 key available?' }))
   assert.equal(custDm.room_key, dmRoomKey(customer, reseller))
 
-  // Non-admins cannot create group chats
-  await assert.rejects(db.tx((q) => createChatGroup(q, reseller, { name: 'Reseller Group', memberIds: [] })))
-  await assert.rejects(db.tx((q) => createChatGroup(q, customer, { name: 'Customer Group', memberIds: [] })))
+  // Non-admins cannot create group chats, and Admin must pick at least 2 members
+  await assert.rejects(db.tx((q) => createChatGroup(q, reseller, { name: 'Reseller Group', memberIds: [admin, customer] })))
+  await assert.rejects(db.tx((q) => createChatGroup(q, customer, { name: 'Customer Group', memberIds: [admin, reseller] })))
+  await assert.rejects(db.tx((q) => createChatGroup(q, admin, { name: 'Too Small', memberIds: [reseller] })))
 
   // Admin creates a group chat with specific members
   const grp2 = await db.tx((q) => createChatGroup(q, admin, { name: 'VIP Support', memberIds: [reseller, customer] }))

@@ -46,7 +46,9 @@ export function ChatWidget(ctx: Ctx) {
   const [groupName, setGroupName] = useState('')
   const [memberSearch, setMemberSearch] = useState('')
   const [memberResults, setMemberResults] = useState<Row[]>([])
+  const [memberSearching, setMemberSearching] = useState(false)
   const [selectedMembers, setSelectedMembers] = useState<Row[]>([])
+  const [groupError, setGroupError] = useState('')
   const [groupBusy, setGroupBusy] = useState(false)
 
   const feedRef = useRef<HTMLDivElement | null>(null)
@@ -111,17 +113,21 @@ export function ChatWidget(ctx: Ctx) {
     const q = memberSearch.trim()
     if (!q || !creatingGroup) {
       setMemberResults([])
+      setMemberSearching(false)
       return
     }
     let live = true
     const t = setTimeout(async () => {
+      setMemberSearching(true)
       try {
         const res = await act('chatSearch', { query: q })
         if (live) setMemberResults(res.users || [])
       } catch {
         if (live) setMemberResults([])
+      } finally {
+        if (live) setMemberSearching(false)
       }
-    }, 200)
+    }, 180)
     return () => {
       live = false
       clearTimeout(t)
@@ -178,7 +184,16 @@ export function ChatWidget(ctx: Ctx) {
 
   async function handleCreateGroup(e: React.FormEvent) {
     e.preventDefault()
-    if (!groupName.trim() || groupBusy) return
+    if (groupBusy) return
+    if (groupName.trim().length < 2) {
+      setGroupError('Enter a group name (at least 2 characters).')
+      return
+    }
+    if (selectedMembers.length < 2) {
+      setGroupError('A group chat must have 2 or more members.')
+      return
+    }
+    setGroupError('')
     setGroupBusy(true)
     try {
       const grp = await act(
@@ -190,9 +205,10 @@ export function ChatWidget(ctx: Ctx) {
       setGroupName('')
       setMemberSearch('')
       setSelectedMembers([])
+      setGroupError('')
       setCreatingGroup(false)
     } catch (err: any) {
-      toast(err.message || 'Could not create group chat')
+      setGroupError(err.message || 'Could not create group chat')
     } finally {
       setGroupBusy(false)
     }
@@ -465,7 +481,7 @@ export function ChatWidget(ctx: Ctx) {
       )}
 
       {isAdmin && creatingGroup && (
-        <Dialog title="Create group chat" close={() => setCreatingGroup(false)}>
+        <Dialog title="Create group chat" close={() => { setCreatingGroup(false); setGroupError('') }}>
           <form onSubmit={handleCreateGroup} className="formgrid">
             <Field label="Group name" wide>
               <input
@@ -473,39 +489,49 @@ export function ChatWidget(ctx: Ctx) {
                 minLength={2}
                 maxLength={80}
                 value={groupName}
-                onChange={(e) => setGroupName(e.target.value)}
+                onChange={(e) => { setGroupName(e.target.value); setGroupError('') }}
                 placeholder="e.g. VIP Resellers, POE 2 Restock Alerts"
               />
             </Field>
-            <Field label="Add specific members (optional — leave blank for open group)" wide>
+            <div className="field wide" style={{ position: 'relative' }}>
+              <span>Add members (at least 2 users required)</span>
               <input
                 type="text"
                 value={memberSearch}
                 onChange={(e) => setMemberSearch(e.target.value)}
-                placeholder="Search users by name or email to add…"
+                placeholder="Search existing users by name or email…"
               />
-              {memberResults.length > 0 && (
-                <div className="chat-member-results">
-                  {memberResults
-                    .filter((u) => !selectedMembers.some((m) => m.id === u.id))
-                    .map((u) => (
-                      <button
-                        type="button"
-                        key={u.id}
-                        className="chat-search-hit"
-                        onClick={() => {
-                          setSelectedMembers((prev) => [...prev, u])
-                          setMemberSearch('')
-                          setMemberResults([])
-                        }}
-                      >
-                        <span>
-                          <b>{u.display_name || u.name}</b>
-                          <small>{u.email}</small>
-                        </span>
-                        <em>+ Add</em>
-                      </button>
-                    ))}
+              {memberSearch.trim().length > 0 && (
+                <div className="chat-member-results" role="listbox">
+                  {memberSearching ? (
+                    <small className="chat-empty-peer">Searching existing users…</small>
+                  ) : memberResults.filter((u) => !selectedMembers.some((m) => m.id === u.id)).length > 0 ? (
+                    memberResults
+                      .filter((u) => !selectedMembers.some((m) => m.id === u.id))
+                      .map((u) => (
+                        <button
+                          type="button"
+                          key={u.id}
+                          className="chat-search-hit"
+                          onClick={() => {
+                            setSelectedMembers((prev) => [...prev, u])
+                            setMemberSearch('')
+                            setMemberResults([])
+                            setGroupError('')
+                          }}
+                        >
+                          <span>
+                            <b>{u.display_name || u.name}</b>
+                            <small>
+                              {u.email} · {u.role === 'ADMIN' ? 'Admin' : u.role === 'RESELLER' ? 'Reseller' : 'Customer'}
+                            </small>
+                          </span>
+                          <em>+ Add</em>
+                        </button>
+                      ))
+                  ) : (
+                    <small className="chat-empty-peer">No matching existing user found.</small>
+                  )}
                 </div>
               )}
               {selectedMembers.length > 0 && (
@@ -525,10 +551,15 @@ export function ChatWidget(ctx: Ctx) {
                   ))}
                 </div>
               )}
-            </Field>
+            </div>
+            {groupError && (
+              <p className="formerror wide" role="alert">
+                {groupError}
+              </p>
+            )}
             <div className="formend wide">
-              <Button type="submit" variant="default" disabled={groupBusy || groupName.trim().length < 2}>
-                {groupBusy ? 'Creating…' : 'Create group chat'}
+              <Button type="submit" variant="default" disabled={groupBusy}>
+                {groupBusy ? 'Creating…' : `Create group chat${selectedMembers.length ? ` (${selectedMembers.length})` : ''}`}
               </Button>
             </div>
           </form>

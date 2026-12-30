@@ -435,13 +435,12 @@ export async function sendChatMessage(q:Query,senderId:string,input:unknown){
 }
 export async function createChatGroup(q:Query,adminId:string,input:unknown){
  await active(q,adminId,'ADMIN')
- const d=z.object({name:z.string().trim().min(2,'Enter a group name.').max(80),memberIds:z.array(z.uuid()).max(200).optional().default([])}).strict().parse(input)
+ const d=z.object({name:z.string().trim().min(2,'Enter a group name.').max(80),memberIds:z.array(z.uuid()).max(200)}).strict().parse(input)
+ const uniqueMembers=[...new Set(d.memberIds.filter(id=>id!==adminId))]
+ check(uniqueMembers.length>=2,'A group chat must have at least 2 members.',400)
  const grp=await one(q,`insert into chat_groups(room_key,name,created_by) values('group:'||gen_random_uuid()::text,$1,$2) returning *`,[d.name,adminId])
- const uniqueMembers=[...new Set(d.memberIds)]
- if(uniqueMembers.length>0){
-  const allMembers=[...new Set([adminId,...uniqueMembers])]
-  await q.query('insert into chat_group_members(group_id,user_id) select $1,unnest($2::uuid[]) on conflict do nothing',[grp.id,allMembers])
- }
+ const allMembers=[...new Set([adminId,...uniqueMembers])]
+ await q.query('insert into chat_group_members(group_id,user_id) select $1,unnest($2::uuid[]) on conflict do nothing',[grp.id,allMembers])
  return grp
 }
 export async function searchChatUsers(q:Query,userId:string,rawQuery:string){

@@ -1173,6 +1173,12 @@ td > small,
   border-color: var(--good-border);
 }
 
+.badge.neutral {
+  color: var(--text-secondary);
+  background: var(--surface-subtle);
+  border-color: var(--border);
+}
+
 .badge.waiting {
   color: var(--warn);
   background: var(--warn-bg);

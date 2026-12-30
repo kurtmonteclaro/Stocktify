@@ -34,10 +34,12 @@ export function statusLabel(o:Row):string{
  return o.status
 }
 export function Status({value}:{value:string}){
- const good=['Completed','PAID - COMPLETED','Confirmed','Pre-approved','Paid','Delivering','Active','Available','In Stock','Replaced'].includes(value)||value.endsWith('available')
+ // Green is reserved for completed orders. Settled states that are not orders stay neutral.
+ const good=['Completed','PAID - COMPLETED'].includes(value)
+ const neutral=['Confirmed','Pre-approved','Active','Available','In Stock','Replaced'].includes(value)||value.endsWith('available')
  const bad=['Cancelled','Failed','Suspended','Expired','Refunded','Out of stock','Defective','DEFECTIVE','For Refund','FOR REFUND'].includes(value)
- const tone=good?'good':bad?'bad':'waiting'
- const Icon=good?CheckCircle2:bad?AlertCircle:value==='DELIVERED - UNPAID'?AlertTriangle:Clock
+ const tone=good?'good':bad?'bad':neutral?'neutral':'waiting'
+ const Icon=good||neutral?CheckCircle2:bad?AlertCircle:value==='DELIVERED - UNPAID'?AlertTriangle:Clock
  return <span className={'badge '+tone}><Icon size={11} strokeWidth={2}/>{value}</span>
 }
 export function Field({label,children,wide=false}:{label:string,children:ReactNode,wide?:boolean}){return <label className={'field '+(wide?'wide':'')}><span>{label}</span>{children}</label>}

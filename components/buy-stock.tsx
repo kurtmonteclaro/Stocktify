@@ -295,7 +295,7 @@ function ResultStep({ order, codes, toast, close }: { order: Row; codes: string[
   return (
     <>
       <div className="buyresult">
-        <Icon size={32} strokeWidth={1.6} color={delivered ? 'var(--good)' : 'var(--warn)'} />
+        <Icon size={32} strokeWidth={1.6} color={delivered && !unpaid ? 'var(--good)' : 'var(--warn)'} />
         <h3>{delivered ? 'Here is your stock' : waiting ? 'Waiting for the admin' : 'This order was not completed'}</h3>
         <Status value={statusLabel(order)} />
       </div>

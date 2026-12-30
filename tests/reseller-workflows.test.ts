@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {embedded,one,rows} from '../lib/db'
-import {customerOrder,deliver,refundDefective,releaseCustomerOrder,replaceDefective,reportDefective,reserve,saveOrderNotes,saveProduct,shopOrder,updateResellerStockItem} from '../lib/commerce'
+import {customerOrder,deliver,dmRoomKey,refundDefective,releaseCustomerOrder,replaceDefective,reportDefective,reserve,saveOrderNotes,saveProduct,sendChatMessage,shopOrder,updateResellerStockItem} from '../lib/commerce'
 
 test('Flow 1-3: Buying Stock (Maya Admin QR) -> Saved Instructions -> 3-stage Customer PO & Delivery Card', async () => {
   const db = await embedded()
@@ -457,4 +457,62 @@ test('Reseller item gallery persists reference images and supports up to 10 save
   }
   const channels = await rows(db, 'select slot from payment_qr_channels where owner_id=$1 order by slot', [reseller])
   assert.equal(channels.length, 10)
+})
+
+test('Chat supports Group & Private DM and attaches pending order for Admin approval', async () => {
+  const db = await embedded()
+  const admin = randomUUID()
+  const reseller = randomUUID()
+
+  await db.query(
+    "insert into profiles(id,name,email,role) values($1,'Admin','admin@test.local','ADMIN'),($2,'Chat Reseller','chat@test.local','RESELLER')",
+    [admin, reseller],
+  )
+
+  const prod = await db.tx((q) =>
+    saveProduct(q, {
+      name: 'POE 2 – Key',
+      game: 'POE 2',
+      category: 'Game Key',
+      subtype: 'Key',
+      description: '',
+      cost: 5000,
+      price: 9000,
+      threshold: 1,
+      qty: 1,
+      raw: 'MTES-3LZB-Z66H-9XC6-7BBZ',
+      formatCredentials: true,
+    }),
+  )
+
+  // Reseller places pending stock purchase
+  const { order: po } = await db.tx((q) =>
+    reserve(q, reseller, {
+      product: prod.id,
+      qty: 1,
+      method: 'GCash',
+      request: randomUUID(),
+      finalize: true,
+      reference: 'GCASH-7788',
+    }),
+  )
+
+  // Group chat message
+  const grp = await db.tx((q) => sendChatMessage(q, admin, { roomType: 'group', body: 'Fresh POE 2 keys restocked!' }))
+  assert.equal(grp.room_key, 'group:general')
+
+  // Reseller sends private DM to Admin with pending order attached
+  const dm = await db.tx((q) =>
+    sendChatMessage(q, reseller, {
+      roomType: 'dm',
+      recipientId: admin,
+      body: 'Hi Admin, please verify my order',
+      orderId: po.id,
+    }),
+  )
+  assert.equal(dm.room_key, dmRoomKey(reseller, admin))
+  assert.equal(dm.order_id, po.id)
+
+  const adminNotif = await rows(db, "select title from notifications where owner_id=$1 and title='Order shared in chat for approval'", [admin])
+  assert.equal(adminNotif.length, 1)
 })

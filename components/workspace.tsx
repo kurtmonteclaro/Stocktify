@@ -1,6 +1,6 @@
 'use client'
 import {useCallback,useEffect,useRef,useState} from 'react'
-import {AlertTriangle,ArrowLeftRight,BarChart3,Bell,Boxes,CalendarDays,Check,ChevronRight,ChevronsUpDown,ClipboardList,FilePlus2,LayoutDashboard,LogOut,Menu,PackagePlus,PanelLeft,Settings as Gear,ShieldCheck,ShoppingBag,Store,UsersRound,X} from 'lucide-react'
+import {AlertTriangle,ArrowLeftRight,BarChart3,Bell,Boxes,CalendarDays,Check,CheckCircle2,ChevronRight,ChevronsUpDown,ClipboardList,FilePlus2,LayoutDashboard,LogOut,Menu,PackagePlus,PanelLeft,Settings as Gear,ShieldCheck,ShoppingBag,Store,UsersRound,X} from 'lucide-react'
 import {type Data,type Ctx,Brand,Empty,date} from './shared'
 import {Dashboard} from './dashboard'
 import {Inventory,Restock} from './inventory'
@@ -9,6 +9,7 @@ import {CustomerShop} from './shop'
 import {ResellerHome} from './reseller-home'
 import {Settings,Resellers,Reports} from './manage'
 import {DefectiveLog} from './defective'
+import {ChatWidget} from './chat'
 import {Dialog} from './ui/dialog'
 import {Button} from './ui/button'
 import {ThemeToggle} from './theme'
@@ -18,20 +19,34 @@ const reseller=[['Workspace',[['Overview',LayoutDashboard],['Manage Inventory',B
 const customerNav=[['Shop',[['Shop',ShoppingBag],['My Orders',ClipboardList]]],['Preferences',[['Settings',Gear]]]] as const
 const VIEW_ALIAS:Record<string,string>={Inventory:'Manage Inventory','Buy Stock':'Buy Stocks','Customer PO':'Purchase Order',Orders:'Transactions'}
 export function Workspace({initial}:{initial:Data}){
- const [d,D]=useState(initial),role=d.user.role,admin=role==='ADMIN',isCustomer=role==='CUSTOMER',nav=admin?groups:isCustomer?customerNav:reseller,home=admin?'Restock':isCustomer?'Shop':'Overview',[view,V]=useState(home),[pid,P]=useState(''),[order,O]=useState(''),[drawer,S]=useState(false),[notif,N]=useState(false),[msg,T]=useState('')
+ const [d,D]=useState(initial),role=d.user.role,admin=role==='ADMIN',isCustomer=role==='CUSTOMER',nav=admin?groups:isCustomer?customerNav:reseller,home=admin?'Restock':isCustomer?'Shop':'Overview',[view,V]=useState(home),[pid,P]=useState(''),[order,O]=useState(''),[drawer,S]=useState(false),[notif,N]=useState(false),[msg,T]=useState(''),[verifySlide,setVerifySlide]=useState<{title:string,body:string,orderId:string}|null>(null),[verifiedPopup,setVerifiedPopup]=useState<{title:string,body:string,orderId:string}|null>(null)
  const timer=useRef<ReturnType<typeof setTimeout>|null>(null)
  const seenNotifIds=useRef<Set<string>>(new Set(initial.notifications.map((n:any)=>n.id)))
  const toast=useCallback((message:string)=>{T(message);if(timer.current)clearTimeout(timer.current);timer.current=setTimeout(()=>T(''),4200)},[])
- const refresh=useCallback(async()=>{const r=await fetch('/api/workspace',{cache:'no-store'});const result=await r.json();if(!r.ok){if(r.status===401)location.assign('/login');throw Error(result.error)}const fresh=(result.notifications||[]).filter((n:any)=>!n.seen&&!seenNotifIds.current.has(n.id));if(fresh.length){for(const n of result.notifications||[])seenNotifIds.current.add(n.id);toast(`${fresh[0].title}${fresh[0].body?' · '+fresh[0].body:''}`)}D(result)},[toast])
+ const handleIncomingNotif=useCallback((n:any)=>{
+  const title=String(n?.title||''),body=String(n?.body||'')
+  const oid=body.match(/SP-\d{8}-\d+/)?.[0]||''
+  if(admin&&['New order awaiting verification','New reseller order','Manual payment awaiting approval','Order shared in chat for approval'].includes(title)){
+   setVerifySlide({title,body,orderId:oid})
+  }else if(role==='RESELLER'&&title==='Payment successful · stock delivered'){
+   setVerifiedPopup({title,body,orderId:oid})
+  }else{
+   toast(`${title}${body?' · '+body:''}`)
+  }
+ },[admin,role,toast])
+ const refresh=useCallback(async()=>{const r=await fetch('/api/workspace',{cache:'no-store'});const result=await r.json();if(!r.ok){if(r.status===401)location.assign('/login');throw Error(result.error)}const fresh=(result.notifications||[]).filter((n:any)=>!n.seen&&!seenNotifIds.current.has(n.id));if(fresh.length){for(const n of result.notifications||[])seenNotifIds.current.add(n.id);handleIncomingNotif(fresh[0])}D(result)},[handleIncomingNotif])
  const go=useCallback((target:string)=>{const [rawV,id]=target.split('#');const v=!admin&&!isCustomer&&VIEW_ALIAS[rawV]?VIEW_ALIAS[rawV]:rawV;V(v);P(id||'');O('');S(false);N(false);const url=new URL(location.href);url.searchParams.set('view',v);if(id)url.searchParams.set('product',id);else url.searchParams.delete('product');history.pushState({},'',url);window.scrollTo(0,0)},[admin,isCustomer])
  useEffect(()=>{const load=()=>{const params=new URLSearchParams(location.search),rawV=params.get('view');const v=!admin&&!isCustomer&&rawV&&VIEW_ALIAS[rawV]?VIEW_ALIAS[rawV]:rawV;const links=admin?groups:isCustomer?customerNav:reseller;V(links.some(([,items])=>items.some(([name])=>name===v))?v!:home);P(params.get('product')||'');S(false);O('')};load();window.addEventListener('popstate',load);return()=>window.removeEventListener('popstate',load)},[admin,isCustomer,home])
  useEffect(()=>{
-  const intervalMs=admin?10000:30000
+  const intervalMs=admin?8000:12000
   const poll=setInterval(()=>{if(!document.hidden)refresh().catch(()=>{})},intervalMs)
   if(!process.env.NEXT_PUBLIC_SUPABASE_URL)return()=>clearInterval(poll)
-  const sb=browser(),ch=sb.channel('notifications-'+d.user.id).on('postgres_changes',{event:'INSERT',schema:'public',table:'notifications',filter:'owner_id=eq.'+d.user.id},payload=>{seenNotifIds.current.add(payload.new.id);toast(`${payload.new.title}${payload.new.body?' · '+payload.new.body:''}`);refresh().catch(()=>{})}).subscribe()
+  const sb=browser(),ch=sb.channel('notifications-'+d.user.id)
+   .on('postgres_changes',{event:'INSERT',schema:'public',table:'notifications',filter:'owner_id=eq.'+d.user.id},payload=>{seenNotifIds.current.add(payload.new.id);handleIncomingNotif(payload.new);refresh().catch(()=>{})})
+   .on('postgres_changes',{event:'INSERT',schema:'public',table:'chat_messages'},()=>{refresh().catch(()=>{})})
+   .subscribe()
   return()=>{void sb.removeChannel(ch);clearInterval(poll)}
- },[admin,d.user.id,refresh,toast])
+ },[admin,d.user.id,refresh,handleIncomingNotif])
  const act=async(op:string,input:unknown={},message?:string)=>{const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,input})});const result=await r.json();if(!r.ok)throw Error(result.error);if(!['codes','qr','payment','resellerQr','qrChannelUrl','deliveryCard','galleryImageUrl'].includes(op))await refresh();if(message)toast(message);return result}
  const ctx:Ctx={d,act,go,toast,refresh,openOrder:id=>O(id)},selected=d.orders.find(o=>o.id===order),unread=d.notifications.filter(n=>!n.seen).length,initials=d.user.name.split(' ').slice(0,2).map((n:string)=>n[0]).join('').toUpperCase(),pending=d.orders.filter(o=>o.status==='Pending Verification').length,pendingDefective=(d.defectiveReports||[]).filter(r=>r.status==='Pending').length
  const roleTitle=admin?'Admin':isCustomer?'Customer':'Reseller'
@@ -46,5 +61,31 @@ export function Workspace({initial}:{initial:Data}){
  <nav className="bottomnav">{nav[0][1].map(([v,I])=><button className={view===v?'current':''} onClick={()=>go(v)} key={v}><I size={18}/>{v}</button>)}</nav>
  {notif&&<Dialog title="Notifications" close={()=>N(false)}><div className="notificationbar"><span>{unread} unread</span><Button size="sm" disabled={!unread} onClick={()=>act('seen',{},'Notifications marked as read').catch(e=>toast(e.message))}><Check size={13}/>Mark all read</Button></div>{d.notifications.length?d.notifications.map(n=>{const match=String(n.body||'').match(/SP-\d{8}-\d+/);const oid=match?.[0];return <div className="notificationrow" key={n.id}><span className={'ndot '+(n.seen?'read':'')}/><div><b>{n.title}</b><p>{n.body}</p><div style={{display:'flex',alignItems:'center',gap:10,marginTop:3}}><small>{date(n.created_at,true)}</small>{oid&&<button type="button" className="textlink" onClick={()=>{N(false);O(oid)}}>Open {oid}</button>}</div></div></div>}):<Empty>No notifications yet.</Empty>}</Dialog>}
  {selected&&<OrderDetail key={selected.id} {...ctx} o={selected} close={()=>O('')}/>}
+ {admin&&verifySlide&&<div className="verify-slidein" role="status" aria-live="polite">
+  <div className="verify-slidein-head">
+   <span><Bell size={14}/><b>{verifySlide.title}</b></span>
+   <button type="button" className="iconbtn ghost" aria-label="Dismiss" onClick={()=>setVerifySlide(null)}><X size={14}/></button>
+  </div>
+  <p>{verifySlide.body}</p>
+  <div className="actions">
+   {verifySlide.orderId&&<Button size="sm" variant="default" onClick={()=>{const id=verifySlide.orderId;setVerifySlide(null);O(id)}}><CheckCircle2 size={13}/>Verify payment</Button>}
+   <Button size="sm" onClick={()=>{setVerifySlide(null);go('Orders')}}>View orders</Button>
+  </div>
+ </div>}
+ {!admin&&!isCustomer&&verifiedPopup&&<Dialog title="Order verified · Stock added" close={()=>setVerifiedPopup(null)}>
+  <div style={{display:'flex',alignItems:'center',gap:10,marginBottom:12,color:'var(--good)'}}>
+   <CheckCircle2 size={22}/>
+   <b>Your payment has been verified and stock is now in your inventory!</b>
+  </div>
+  <p style={{marginBottom:16,color:'var(--text-secondary)'}}>
+   Order <b>{verifiedPopup.orderId||verifiedPopup.body}</b> is confirmed. You can immediately manage the codes in your inventory or create a customer purchase order.
+  </p>
+  <div className="actionbar">
+   <Button variant="default" onClick={()=>{setVerifiedPopup(null);go('Manage Inventory')}}><Boxes size={14}/>View My Inventory</Button>
+   <Button onClick={()=>{setVerifiedPopup(null);go('Purchase Order')}}><FilePlus2 size={14}/>Create Customer PO</Button>
+   <Button onClick={()=>setVerifiedPopup(null)}>Close</Button>
+  </div>
+ </Dialog>}
+ {!isCustomer&&<ChatWidget {...ctx}/>}
  {msg&&<div className="toast" role="status"><Check size={16}/>{msg}</div>}</div>
 }

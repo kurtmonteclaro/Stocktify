@@ -3,7 +3,7 @@ import {parse} from 'csv-parse/sync'
 import {database,check,rows,one} from './db'
 import {assertRole} from './rbac'
 import {getPrivateFileUrl,privateFileExists} from './storage'
-import {active,reserve,deliver,release,saveProduct,updateProductPrice,saveOrderNotes,customerOrder,customerStatus,releaseCustomerOrder,getDeliveryCard,shopOrder,shopOrderPay,shopOrderCancel,reportDefective,replaceDefective,refundDefective,updateDefectiveNotes,updateResellerStockItem,buySchema,money} from './commerce'
+import {active,reserve,deliver,release,saveProduct,updateProductPrice,saveOrderNotes,customerOrder,customerStatus,releaseCustomerOrder,getDeliveryCard,shopOrder,shopOrderPay,shopOrderCancel,reportDefective,replaceDefective,refundDefective,updateDefectiveNotes,updateResellerStockItem,sendChatMessage,buySchema,money} from './commerce'
 import {createQR,gatewayKey} from './paymongo'
 import {syncSheet} from './sheets'
 const orderId=z.string().regex(/^SP-\d{8}-\d+$/),idSchema=z.object({id:orderId})
@@ -27,7 +27,7 @@ export async function action(u:any,op:string,input:unknown){
   if(['product','updatePrice','import','archive','suspend','preApprove','pricing','approve','reject','replaceDefective','refundDefective','defectiveNotes'].includes(op)){assertRole(u,'ADMIN');await active(q,u.id,'ADMIN')}
   if(['proof','codes','saveResellerSellPrice','reportDefective','updateResellerStockItem','saveGalleryImage','deleteGalleryImage','galleryImageUrl'].includes(op))assertRole(u,'RESELLER')
   if(['shopOrder','shopPay','shopCancel','resellerQr'].includes(op))assertRole(u,'CUSTOMER')
-  if(['payment','qr','cancel','saveQrChannel','deleteQrChannel','customer','customerStatus','releaseCustomerOrder','deliveryCard','saveInstructions','orderNotes'].includes(op))assertRole(u,['ADMIN','RESELLER'])
+  if(['payment','qr','cancel','saveQrChannel','deleteQrChannel','customer','customerStatus','releaseCustomerOrder','deliveryCard','saveInstructions','orderNotes','chatSend'].includes(op))assertRole(u,['ADMIN','RESELLER'])
   if(op==='qrChannelUrl')assertRole(u,['ADMIN','RESELLER','CUSTOMER'])
   switch(op){
    case 'product':{const p=await saveProduct(q,input);await audit(p.id);return p}
@@ -51,6 +51,7 @@ export async function action(u:any,op:string,input:unknown){
    case 'pricing':{const d=z.object({id:z.uuid(),product:z.uuid(),price:money.min(100)}).parse(input);await q.query('insert into reseller_pricing values($1,$2,$3) on conflict(product_id,owner_id) do update set price=excluded.price',[d.product,d.id,d.price]);await audit(d.id);return {}}
    case 'customer':return customerOrder(q,u.id,input)
    case 'orderNotes':return saveOrderNotes(q,u.id,input)
+   case 'chatSend':return sendChatMessage(q,u.id,input)
    case 'customerStatus':{const d=z.object({id:orderId,status:z.enum(['Paid','Completed','Cancelled']),reference:text}).parse(input);await customerStatus(q,u.id,d.id,d.status,d.reference);return {}}
    case 'releaseCustomerOrder':{const d=z.object({id:orderId,reference:text.optional().default('')}).parse(input);return releaseCustomerOrder(q,u.id,d.id,d.reference)}
    case 'deliveryCard':{const {id}=idSchema.parse(input);return getDeliveryCard(q,u.id,id)}

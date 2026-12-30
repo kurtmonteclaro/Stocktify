@@ -380,3 +380,34 @@ export async function updateResellerStockItem(q:Query,resellerId:string,input:un
  }
  return {itemId:d.itemId,state:d.state,notes:nextNotes,report}
 }
+export function dmRoomKey(a:string,b:string){
+ return 'dm:'+[a,b].sort().join(':')
+}
+export const chatSendSchema=z.object({
+ roomType:z.enum(['group','dm']),
+ recipientId:z.uuid().nullable().optional(),
+ body:z.string().trim().max(2000).optional().default(''),
+ orderId:z.string().regex(/^SP-\d{8}-\d+$/).nullable().optional(),
+}).strict()
+export async function sendChatMessage(q:Query,senderId:string,input:unknown){
+ const d=chatSendSchema.parse(input)
+ const sender=await activeSeller(q,senderId)
+ check(d.body.length>0||Boolean(d.orderId),'Enter a message or attach a pending order.')
+ let roomKey='group:general'
+ let recipientId:string|null=null
+ if(d.roomType==='dm'){
+  check(d.recipientId&&d.recipientId!==senderId,'Select a recipient for private messaging.')
+  const peer=await activeSeller(q,d.recipientId)
+  roomKey=dmRoomKey(senderId,peer.id)
+  recipientId=peer.id
+ }
+ if(d.orderId){
+  const po=await one(q,'select id,owner_id,status from purchase_orders where id=$1',[d.orderId])
+  check(po&&(sender.role==='ADMIN'||po.owner_id===senderId),'Attached order is unavailable.',404)
+ }
+ const msg=await one(q,`insert into chat_messages(room_key,room_type,sender_id,recipient_id,body,order_id) values($1,$2,$3,$4,$5,$6) returning *`,[roomKey,d.roomType,senderId,recipientId,d.body,d.orderId||null])
+ if(d.orderId&&sender.role==='RESELLER'){
+  await notify(q,null,'Order shared in chat for approval',`${d.orderId} · ${sender.name}`)
+ }
+ return msg
+}

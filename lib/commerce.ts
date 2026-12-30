@@ -1,6 +1,6 @@
 import {z} from 'zod'
 import {check,one,rows,type Query} from './db'
-import {detectStockCodeMode,parseStockCodes} from './restock'
+import {detectStockCodeMode,parseStockCodes,parseSupplierAccount} from './restock'
 export const money=z.number().int().min(0).max(100000000)
 const qty=z.number().int().min(1).max(5000)
 const word=z.string().trim().min(1).max(120)
@@ -38,8 +38,9 @@ export async function reserve(q:Query,owner:string,input:unknown){
    check(settings&&(d.method==='Manual GCash'?settings.gcash_qr:settings.bank_qr),'This manual payment method is unavailable.')
   }
  }
- const p=await one(q,`select p.name,p.min_units,p.max_units,coalesce(r.price,p.price) price from products p left join reseller_pricing r on r.product_id=p.id and r.owner_id=$2 where p.id=$1 and not p.archived for share of p`,[d.product,owner])
- check(p,'Product unavailable.')
+ const p=await one(q,`select p.name,p.min_units,p.max_units,p.test_only,coalesce(r.price,p.price) price from products p left join reseller_pricing r on r.product_id=p.id and r.owner_id=$2 where p.id=$1 and not p.archived for share of p`,[d.product,owner])
+ check(p&&p.test_only===buyer.is_tester,'Product unavailable.')
+ check(!buyer.is_tester||d.method!=='QR Ph','Tester accounts cannot use automatic payments.')
  check(d.qty>=Number(p.min_units||1),`Minimum purchasable quantity for ${p.name} is ${p.min_units}.`,400)
  check(d.qty<=Number(p.max_units||5000),`Maximum purchasable quantity for ${p.name} is ${p.max_units}.`,400)
  const stock=await rows(q,"select id,cost from inventory_items where product_id=$1 and state='Available' order by created_at,id limit $2 for update skip locked",[d.product,d.qty])
@@ -146,8 +147,28 @@ export async function deliver(q:Query,order:any,providerId:string|null,paid=true
   await q.query("update payments set status='Unpaid' where order_id=$1",[order.id])
   await notify(q,order.owner_id,'Stock delivered · payment awaiting confirmation',order.id)
  }
- const stock=await one(q,"select (select count(*) from inventory_items where product_id=p.id and state='Available')<=threshold low from products p where id=$1",[line.product_id])
+ const stock=await one(q,"select (select count(*) from inventory_items where product_id=p.id and state='Available')<=threshold and not test_only low from products p where id=$1",[line.product_id])
  if(stock.low)await notify(q,null,'Low inventory',line.product_name)
+}
+/** Switches a reseller between real supply and the separate tester inventory. */
+export async function setTester(q:Query,input:unknown){
+ const d=z.object({id:z.uuid(),tester:z.boolean()}).strict().parse(input)
+ const user=await one(q,"select id from profiles where id=$1 and role='RESELLER' for update",[d.id]);check(user,'Reseller unavailable.',404)
+ // An open order still holds stock from the current supply and would be delivered after the switch.
+ check(!(await one(q,"select 1 from purchase_orders where owner_id=$1 and status in ('Pending','Awaiting Payment','Pending Verification') limit 1",[d.id])),'Finish or reject this reseller\'s open orders first.',409)
+ await q.query('update profiles set is_tester=$2 where id=$1',[d.id,d.tester])
+ return {id:d.id}
+}
+/** Adds generated codes to a tester-only copy of a real product. The real product and its stock are only read. */
+export async function addTestStock(q:Query,input:unknown){
+ const d=z.object({product:z.uuid(),qty:z.number().int().min(1).max(100)}).strict().parse(input)
+ const src=await one(q,'select * from products where id=$1 and not test_only',[d.product]);check(src,'Product unavailable.',404)
+ const name='[TEST] '+src.name,tags=[src.game_id,src.category_id,src.subtype_id]
+ let copy=await one(q,'select id from products where test_only and name=$1 and game_id=$2 and category_id=$3 and subtype_id=$4 limit 1',[name,...tags])
+ if(copy)await q.query('update products set cost=$2,price=$3,min_units=$4,max_units=$5,archived=false where id=$1',[copy.id,src.cost,src.price,src.min_units,src.max_units])
+ else copy=await one(q,'insert into products(name,game_id,category_id,subtype_id,description,cost,price,threshold,min_units,max_units,test_only) values($1,$2,$3,$4,$5,$6,$7,0,$8,$9,true) returning id',[name,...tags,src.description,src.cost,src.price,src.min_units,src.max_units])
+ await q.query("insert into inventory_items(product_id,secret,cost) select $1,'TEST-'||upper(gen_random_uuid()::text),$2 from generate_series(1,$3::int)",[copy!.id,src.cost,d.qty])
+ return {id:copy!.id}
 }
 export const updatePriceSchema=z.object({id:z.uuid(),price:money.min(100)}).strict()
 export async function updateProductPrice(q:Query,input:unknown){
@@ -177,7 +198,7 @@ export async function customerOrder(q:Query,owner:string,input:unknown){
  const previous=await one(q,'select * from customer_orders where owner_id=$1 and request_id=$2',[owner,d.request]);if(previous)return previous
  const isAdmin=seller.role==='ADMIN'
  const stock=isAdmin
-  ?await rows(q,`select i.id item_id,i.cost price,p.name from inventory_items i join products p on i.product_id=p.id where p.id=$1 and i.state='Available' order by i.created_at,i.id limit $2 for update of i skip locked`,[d.product,d.qty])
+  ?await rows(q,`select i.id item_id,i.cost price,p.name from inventory_items i join products p on i.product_id=p.id where p.id=$1 and not p.test_only and i.state='Available' order by i.created_at,i.id limit $2 for update of i skip locked`,[d.product,d.qty])
   :await rows(q,`select r.item_id,r.price,p.name from reseller_inventory r join inventory_items i on i.id=r.item_id join products p on i.product_id=p.id where r.owner_id=$1 and p.id=$2 and r.state='Available' order by i.created_at,i.id limit $3 for update of r skip locked`,[owner,d.product,d.qty])
  check(stock.length===d.qty,'Insufficient stock in your inventory.',409)
  const total=d.price*d.qty-d.discount;check(total>=0,'Discount exceeds the order subtotal.')
@@ -215,6 +236,13 @@ export async function releaseCustomerOrder(q:Query,owner:string,id:string,ref=''
  }
  return getDeliveryCard(q,owner,id)
 }
+/** Hands over the code while payment is still pending. Stock stays reserved and no revenue is recorded until releaseCustomerOrder. */
+export async function releaseUnpaid(q:Query,owner:string,id:string){
+ await activeSeller(q,owner)
+ const o=await one(q,"update customer_orders set released_at=coalesce(released_at,now()) where id=$1 and owner_id=$2 and status='Waiting for Payment' returning id",[id,owner])
+ check(o,'Only orders waiting for payment can be opened early.',409)
+ return getDeliveryCard(q,owner,id)
+}
 export async function getDeliveryCard(q:Query,owner:string,id:string){
  const seller=await activeSeller(q,owner)
  const o=await one(q,`select o.*,i.product_id,i.product_name,i.qty,i.price,i.cost from customer_orders o join customer_order_items i on i.order_id=o.id where o.id=$1 and o.owner_id=$2`,[id,owner])
@@ -250,7 +278,10 @@ export async function customerStatus(q:Query,owner:string,id:string,status:'Paid
  const canComplete=['Paid','Delivering'].includes(o.status)
  check(status==='Completed'?canComplete:status==='Paid'?canPay:canCancel,'This transition is unavailable.',409)
  await q.query('update customer_orders set status=$2,reference=coalesce(nullif($3,\'\'),reference) where id=$1',[id,status,ref])
- if(status==='Cancelled'){
+ if(status==='Cancelled'&&o.released_at){
+  // The buyer has seen these codes, so they must not become available again.
+  await q.query(`update ${seller.role==='ADMIN'?'inventory_items':'reseller_inventory'} set state='Sold' where customer_order=$1`,[id])
+ }else if(status==='Cancelled'){
   if(seller.role==='ADMIN')await q.query("update inventory_items set state='Available',customer_order=null where customer_order=$1",[id])
   else await q.query("update reseller_inventory set state='Available',customer_order=null where customer_order=$1",[id])
  }
@@ -268,7 +299,7 @@ export async function shopOrder(q:Query,customerId:string,input:unknown){
  const seller=await active(q,d.reseller,'RESELLER')
  const previous=await one(q,'select * from customer_orders where customer_id=$1 and request_id=$2',[customerId,d.request])
  if(previous)return previous
- const stock=await rows(q,`select r.item_id,r.price,p.name from reseller_inventory r join inventory_items i on i.id=r.item_id join products p on i.product_id=p.id where r.owner_id=$1 and p.id=$2 and r.state='Available' order by i.created_at,i.id limit $3 for update of r skip locked`,[seller.id,d.product,d.qty])
+ const stock=await rows(q,`select r.item_id,r.price,p.name from reseller_inventory r join inventory_items i on i.id=r.item_id join products p on i.product_id=p.id where r.owner_id=$1 and p.id=$2 and not p.test_only and r.state='Available' order by i.created_at,i.id limit $3 for update of r skip locked`,[seller.id,d.product,d.qty])
  check(stock.length===d.qty,'Insufficient stock from this reseller.',409)
  const pref=await one(q,'select sell_price,instructions from reseller_instructions where owner_id=$1 and product_id=$2',[seller.id,d.product])
  const unitPrice=pref?.sell_price!=null?Number(pref.sell_price):Number(stock[0].price)
@@ -314,9 +345,16 @@ export async function saveProduct(q:Query,input:unknown){
   raw=parsed.entries
   finalQty=parsed.entries.length
  }else{
-  raw=d.raw.split(/\r?\n/).map(v=>v.trim()).filter(Boolean)
+  raw=d.raw.split(/\r?\n/).map(v=>v.trim()).filter(Boolean).map(v=>{const a=parseSupplierAccount(v);return a?`${a.username} : ${a.password}`:v})
   check(!raw.length||raw.length===d.qty,'Enter one stock code per unit.')
   check(new Set(raw).size===raw.length,'Duplicate stock codes in this batch.')
+ }
+ // Older stock may hold the same account as uncleaned supplier text, which the unique code check cannot see.
+ if(raw.length){
+  const batch=new Set(raw)
+  const older=await rows(q,"select secret from inventory_items where secret like '%огин%'")
+  const repeated=older.filter(r=>{const a=parseSupplierAccount(r.secret);return a&&batch.has(`${a.username} : ${a.password}`)}).length
+  check(!repeated,`${repeated} of these accounts ${repeated===1?'is':'are'} already in your inventory.`)
  }
  const tags=[]
  for(const [table,name] of [['games',d.game],['categories',d.category],['subtypes',d.subtype]]){
@@ -370,6 +408,8 @@ export async function replaceDefective(q:Query,adminId:string,input:unknown){
  const rep=await one(q,'select * from defective_reports where id=$1 for update',[d.id])
  check(rep,'Defective report unavailable.',404)
  check(rep.status==='Pending','This defective report has already been resolved.',409)
+ const real=await one(q,'select 1 from profiles f,products p where f.id=$1 and p.id=$2 and f.is_tester and not p.test_only',[rep.reseller_id,rep.product_id])
+ check(!real,'Tester accounts cannot receive real stock. Mark this report as refunded instead.',409)
  const replacements=await rows(q,"select id,secret from inventory_items where product_id=$1 and state='Available' order by created_at,id limit $2 for update skip locked",[rep.product_id,rep.qty])
  check(replacements.length===Number(rep.qty),'Insufficient available admin stock to replace this defective item. Restock first or mark as refunded.',409)
  const repIds=replacements.map(x=>x.id)

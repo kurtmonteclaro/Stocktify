@@ -22,7 +22,7 @@ export async function snapshot(u:any){
     join profiles f on f.id=r.owner_id
     left join reseller_instructions ri on ri.owner_id=r.owner_id and ri.product_id=p.id
     left join payment_settings ps on ps.owner_id=r.owner_id
-    where r.state='Available' and f.role='RESELLER' and not f.suspended
+    where r.state='Available' and not p.test_only and f.role='RESELLER' and not f.suspended
     group by r.owner_id, f.store_name, f.name, f.payment_qr_url, p.id, g.name, c.name, ri.sell_price, ps.enabled, ps.gcash_name, ps.gcash_number, ps.gcash_qr, ps.bank_name, ps.bank_account, ps.bank_number, ps.bank_qr, ps.instructions
     having count(r.item_id)>0
     order by p.name, reseller_name`),
@@ -64,14 +64,14 @@ export async function snapshot(u:any){
   return JSON.parse(JSON.stringify({user:u,paymongoEnabled:false,products:[],shopListings,orders,resellers:[],stock:[],notifications,settings:{},merchant:{},sheet:null,pricing:[],chatGroups,chatPeers,chatMessages,merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
  }
 
- const [products,orders,customers,resellers,stock,notifications,settings,merchant,sheet,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatGroups,chatPeers,chatMessages,messagePresets]=await Promise.all([
+ const [products,orders,customers,resellers,stock,notifications,settings,merchant,sheet,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatGroups,chatPeers,chatMessages,messagePresets,testProducts]=await Promise.all([
   rows(db,`select p.id,p.name,p.description,p.archived,p.threshold,p.min_units,p.max_units,g.name game,c.name category,s.name subtype,coalesce(r.price,p.price) price,${admin?'p.cost,':''}
    count(i.id) filter(where state='Available')::int available,${admin?"count(i.id) filter(where state='Reserved')::int reserved,count(i.id) filter(where state='Sold')::int sold,coalesce(sum(i.cost) filter(where state<>'Sold'),0)::float8 capital,":''}p.created_at
    from products p join games g on g.id=p.game_id join categories c on c.id=p.category_id join subtypes s on s.id=p.subtype_id left join reseller_pricing r on r.product_id=p.id and r.owner_id=$1 left join inventory_items i on i.product_id=p.id
-   where ${admin?'true':'not p.archived'} group by p.id,g.name,c.name,s.name,r.price having ${admin?'true':"count(i.id) filter(where state='Available')>0"} order by p.name`,[u.id]),
-  rows(db,`select o.id,o.owner_id,f.name buyer,o.total::float8 total,o.method,o.status,o.notes,o.expires_at,o.created_at,i.qty,i.price,i.product_id,i.product_name,0 discount,t.revenue::float8 net_revenue,t.id is not null delivered,p.status payment_status,coalesce(p.reference,p.provider_id) reference,p.paid_at,p.proof is not null has_proof,${admin?'i.cost::float8':'o.total::float8'} cost,'Purchase' kind from purchase_orders o join purchase_order_items i on i.order_id=o.id join payments p on p.order_id=o.id join profiles f on f.id=o.owner_id left join transactions t on t.purchase_id=o.id ${admin?'':'where o.owner_id=$1'} order by o.created_at desc`,admin?[]:[u.id]),
+   where ${u.is_tester?'p.test_only':'not p.test_only'} and ${admin?'true':'not p.archived'} group by p.id,g.name,c.name,s.name,r.price having ${admin?'true':"count(i.id) filter(where state='Available')>0"} order by p.name`,[u.id]),
+  rows(db,`select o.id,o.owner_id,f.name buyer,o.total::float8 total,o.method,o.status,o.notes,o.expires_at,o.created_at,i.qty,i.price,i.product_id,i.product_name,0 discount,t.revenue::float8 net_revenue,pr.test_only test,t.id is not null${admin?' and not pr.test_only':''} delivered,p.status payment_status,coalesce(p.reference,p.provider_id) reference,p.paid_at,p.proof is not null has_proof,${admin?'i.cost::float8':'o.total::float8'} cost,'Purchase' kind from purchase_orders o join purchase_order_items i on i.order_id=o.id join payments p on p.order_id=o.id join profiles f on f.id=o.owner_id join products pr on pr.id=i.product_id left join transactions t on t.purchase_id=o.id ${admin?'':'where o.owner_id=$1'} order by o.created_at desc`,admin?[]:[u.id]),
   rows(db,`select o.*,o.total::float8 total,i.product_name,i.product_id,i.price,i.qty,i.cost::float8 cost,'Customer' kind,case when status in ('Paid','Delivering','Completed') then 'Paid' else status end payment_status from customer_orders o join customer_order_items i on i.order_id=o.id where o.owner_id=$1 order by created_at desc`,[u.id]),
-  admin?rows(db,"select id,name,email,store_name,created_at,suspended,pre_approved from profiles where role='RESELLER' order by name"):[],
+  admin?rows(db,"select id,name,email,store_name,created_at,suspended,pre_approved,is_tester from profiles where role='RESELLER' order by name"):[],
   admin?[]:rows(db,`select r.item_id id,r.state,r.price,r.order_id,r.customer_order,r.notes,i.secret,i.product_id,p.name product_name,g.name game,c.name category,s.name subtype from reseller_inventory r join inventory_items i on i.id=r.item_id join products p on p.id=i.product_id join games g on g.id=p.game_id join categories c on c.id=p.category_id join subtypes s on s.id=p.subtype_id where r.owner_id=$1 order by g.name,c.name,s.name,p.name,i.created_at,i.id`,[u.id]),
   rows(db,'select * from notifications where owner_id=$1 order by created_at desc',[u.id]),
   one(db,'select * from payment_settings where owner_id=$1',[u.id]),
@@ -121,7 +121,8 @@ export async function snapshot(u:any){
       ))
    order by m.created_at desc limit 200
   ) sub order by created_at asc`,[u.id,admin]),
-  rows(db,'select id,label,body,created_at from reseller_message_presets where owner_id=$1 order by created_at desc',[u.id])
+  rows(db,'select id,label,body,created_at from reseller_message_presets where owner_id=$1 order by created_at desc',[u.id]),
+  admin?rows(db,"select p.id,p.name,count(i.id) filter(where i.state='Available')::int available from products p left join inventory_items i on i.product_id=p.id where p.test_only group by p.id order by p.name"):[]
  ])
- return JSON.parse(JSON.stringify({user:u,testTools:admin&&testToolsEnabled(),paymongoEnabled:Boolean(process.env.PAYMONGO_SECRET_KEY),products,shopListings:[],orders:[...orders,...customers].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)),resellers,stock,notifications,settings:settings||{},merchant:merchant||{},sheet:sheet||null,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatGroups,chatPeers,chatMessages,messagePresets,merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
+ return JSON.parse(JSON.stringify({user:u,testTools:admin&&testToolsEnabled(),testProducts,paymongoEnabled:Boolean(process.env.PAYMONGO_SECRET_KEY),products,shopListings:[],orders:[...orders,...customers].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)),resellers,stock,notifications,settings:settings||{},merchant:merchant||{},sheet:sheet||null,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatGroups,chatPeers,chatMessages,messagePresets,merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
 }

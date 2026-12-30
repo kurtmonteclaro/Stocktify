@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {embedded,one,rows} from '../lib/db'
-import {addChatGroupMember,confirmPayment,createChatGroup,customerOrder,deliver,dmRoomKey,refundDefective,releaseCustomerOrder,removeChatGroupMember,replaceDefective,reportDefective,reserve,saveOrderNotes,saveProduct,searchChatUsers,sendChatMessage,shopOrder,submitPayment,undoOrder,updateResellerStockItem} from '../lib/commerce'
+import {addTestStock,customerStatus,releaseUnpaid,setTester,addChatGroupMember,confirmPayment,createChatGroup,customerOrder,deliver,dmRoomKey,refundDefective,releaseCustomerOrder,removeChatGroupMember,release,replaceDefective,reportDefective,reserve,saveOrderNotes,saveProduct,searchChatUsers,sendChatMessage,shopOrder,submitPayment,undoOrder,updateResellerStockItem} from '../lib/commerce'
 
 test('Flow 1-3: Buying Stock (Maya Admin QR) -> Saved Instructions -> 3-stage Customer PO & Delivery Card', async () => {
   const db = await embedded()
@@ -660,4 +660,92 @@ test('Admin test undo returns delivered stock, removes revenue, and refuses sold
     if (before === undefined) delete env.NODE_ENV
     else env.NODE_ENV = before
   }
+})
+
+test('Tester accounts use only test stock and never touch real Admin supply', async () => {
+  const db = await embedded()
+  const [admin, tester, regular, customer] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()]
+  await db.query(
+    "insert into profiles(id,name,email,role,pre_approved) values($1,'Admin','a@test.local','ADMIN',false),($2,'Tester','t@test.local','RESELLER',true),($3,'Regular','r@test.local','RESELLER',true),($4,'Customer','c@test.local','CUSTOMER',false)",
+    [admin, tester, regular, customer],
+  )
+  const real = await db.tx((q) =>
+    saveProduct(q, { name: 'Real Key', game: 'POE 2', category: 'Game Key', subtype: 'Key', description: '', cost: 5000, price: 8000, threshold: 0, qty: 3, raw: 'REAL-1\nREAL-2\nREAL-3' }),
+  )
+  const buy = (who: string, product: string, method = 'GCash') => db.tx((q) => reserve(q, who, { product, qty: 1, method, request: randomUUID(), finalize: true }))
+  const available = async (id: string) => (await rows(db, "select 1 from inventory_items where product_id=$1 and state='Available'", [id])).length
+
+  // Switching is refused while an order still holds real stock
+  const held = (await db.tx((q) => reserve(q, tester, { product: real.id, qty: 1, method: 'GCash', request: randomUUID() }))).order
+  await assert.rejects(db.tx((q) => setTester(q, { id: tester, tester: true })), /open orders/)
+  await db.tx((q) => release(q, held, 'Cancelled'))
+  // Real stock bought and reported before the switch
+  const old = (await buy(tester, real.id)).order
+  const report = await db.tx((q) => reportDefective(q, tester, { orderId: old.id, orderKind: 'Purchase', qty: 1, notes: 'Broken code' }))
+  await db.tx((q) => confirmPayment(q, old))
+  await db.tx((q) => setTester(q, { id: tester, tester: true }))
+  assert.equal(await available(real.id), 2)
+
+  const copy = await db.tx((q) => addTestStock(q, { product: real.id, qty: 2 }))
+  assert.equal((await db.tx((q) => addTestStock(q, { product: real.id, qty: 1 }))).id, copy.id)
+  assert.equal(await available(copy.id), 3)
+
+  await assert.rejects(buy(tester, real.id), /Product unavailable/)
+  await assert.rejects(buy(regular, copy.id), /Product unavailable/)
+  await assert.rejects(buy(tester, copy.id, 'QR Ph'), /automatic payments/)
+  await assert.rejects(db.tx((q) => replaceDefective(q, admin, { id: report.id })), /cannot receive real stock/)
+  assert.equal(await available(real.id), 2)
+
+  const { order } = await buy(tester, copy.id)
+  assert.equal(order.status, 'Completed')
+  const codes = await rows(db, 'select i.secret from reseller_inventory r join inventory_items i on i.id=r.item_id where r.order_id=$1', [order.id])
+  assert.ok(codes.length === 1 && codes[0].secret.startsWith('TEST-'))
+  await assert.rejects(
+    db.tx((q) => shopOrder(q, customer, { request: randomUUID(), reseller: tester, product: copy.id, qty: 1, method: 'GCash' })),
+    /Insufficient stock/,
+  )
+  await db.tx((q) => undoOrder(q, order.id))
+  assert.equal(await available(copy.id), 3)
+  assert.equal(await available(real.id), 2)
+})
+
+test('Code given before payment stays unpaid, and is never resold if the buyer does not pay', async () => {
+  const db = await embedded()
+  const [reseller, other] = [randomUUID(), randomUUID()]
+  await db.query(
+    "insert into profiles(id,name,email,role,pre_approved) values($1,'Seller','s@test.local','RESELLER',true),($2,'Other','o@test.local','RESELLER',false)",
+    [reseller, other],
+  )
+  const prod = await db.tx((q) =>
+    saveProduct(q, { name: 'Early Key', game: 'POE 2', category: 'Game Key', subtype: 'Key', description: '', cost: 5000, price: 8000, threshold: 0, qty: 3, raw: 'EARLY-1\nEARLY-2\nEARLY-3' }),
+  )
+  await db.tx((q) => reserve(q, reseller, { product: prod.id, qty: 3, method: 'GCash', request: randomUUID(), finalize: true }))
+  const sell = () =>
+    db.tx((q) => customerOrder(q, reseller, { request: randomUUID(), product: prod.id, qty: 1, price: 10000, discount: 0, buyer: 'Buyer', method: 'Cash', instructions: '', notes: '', stageFlow: true }))
+  const ledger = async (id: string) => (await rows(db, 'select 1 from transactions where customer_id=$1', [id])).length
+  const states = async (id: string) => (await rows(db, 'select state from reseller_inventory where customer_order=$1', [id])).map((r) => r.state)
+
+  const paid = await sell()
+  await assert.rejects(db.tx((q) => releaseUnpaid(q, other, paid.id)), /waiting for payment/)
+  const card = await db.tx((q) => releaseUnpaid(q, reseller, paid.id))
+  assert.equal(card.codes.length, 1)
+  assert.equal(card.status, 'Waiting for Payment')
+  assert.equal(await ledger(paid.id), 0)
+  assert.deepEqual(await states(paid.id), ['Reserved'])
+  const after = await db.tx((q) => releaseCustomerOrder(q, reseller, paid.id))
+  assert.deepEqual(after.codes, card.codes)
+  assert.equal(await ledger(paid.id), 1)
+  assert.deepEqual(await states(paid.id), ['Sold'])
+
+  const unpaid = await sell()
+  await db.tx((q) => releaseUnpaid(q, reseller, unpaid.id))
+  await db.tx((q) => customerStatus(q, reseller, unpaid.id, 'Cancelled', ''))
+  assert.deepEqual(await states(unpaid.id), ['Sold'])
+  assert.equal(await ledger(unpaid.id), 0)
+  await assert.rejects(db.tx((q) => releaseUnpaid(q, reseller, unpaid.id)), /waiting for payment/)
+
+  // Cancelling before the code is opened still returns the stock
+  const untouched = await sell()
+  await db.tx((q) => customerStatus(q, reseller, untouched.id, 'Cancelled', ''))
+  assert.equal((await rows(db, "select 1 from reseller_inventory where owner_id=$1 and state='Available'", [reseller])).length, 1)
 })

@@ -22,7 +22,7 @@ export async function getPublicCatalog(): Promise<PublicCatalogItem[]> {
        join categories c on c.id = p.category_id
        join subtypes s on s.id = p.subtype_id
        left join inventory_items i on i.product_id = p.id
-       where not p.archived
+       where not p.archived and not p.test_only
        group by p.id, g.name, c.name, s.name
        having count(i.id) filter (where i.state = 'Available') > 0
        order by g.name, c.name, s.name, p.name`,

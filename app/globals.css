@@ -1727,19 +1727,6 @@ html.dark .btn-danger-outline:hover:not(:disabled) {
   white-space: nowrap;
 }
 
-.po-focus-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--surface-sunken);
-  margin: 12px 0;
-}
-
 .po-qr-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
@@ -2487,6 +2474,194 @@ html.dark .stepper > span.done b {
 .resellerhome-button:hover {
   border-color: var(--accent-border);
   background: var(--surface-hover);
+}
+
+/* Minimized customer orders waiting for payment */
+.pendingtabs {
+  position: fixed;
+  left: 248px;
+  bottom: 20px;
+  z-index: 55;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.pendingtabs button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 280px;
+  padding: 8px 12px;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--text);
+  background: var(--surface);
+  border: 2px solid #facc15;
+  border-radius: 10px;
+  box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.25), var(--shadow-modal);
+}
+
+.pendingtabs button:hover {
+  background: var(--surface-hover);
+}
+
+.pendingtabs svg {
+  flex-shrink: 0;
+  color: var(--warn);
+}
+
+.pendingtabs span {
+  min-width: 0;
+}
+
+.pendingtabs span b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 960px) {
+  .pendingtabs {
+    left: 12px;
+    bottom: 74px;
+  }
+  .pendingtabs button {
+    max-width: 215px;
+  }
+}
+
+/* Customer PO popup */
+.salebar {
+  position: sticky;
+  bottom: -16px;
+  margin: 6px 0 -16px;
+  padding: 10px 0 16px;
+  background: var(--surface);
+}
+
+.modal:has(> .postepper) {
+  width: min(460px, calc(100% - 20px));
+  padding: 16px 18px;
+}
+
+.modal:has(> .postepper) .modalhead {
+  margin-bottom: 10px;
+}
+
+.modal:has(> .postepper) .formgrid {
+  gap: 10px;
+}
+
+.modal:has(> .postepper) .po-qr-pill {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  padding: 7px 10px;
+}
+
+.pricebreakdown + .field,
+.pricebreakdown + .qrbox {
+  margin-top: 12px;
+}
+
+.postepper {
+  margin: 0 0 12px;
+  gap: 6px;
+}
+
+.postepper > span {
+  padding: 5px 8px;
+}
+
+.postepper > span {
+  min-width: 0;
+}
+
+.poamounts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.pricebreakdown {
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  font-size: 12.5px;
+}
+
+.pricebreakdown > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 3px 0;
+}
+
+.pricebreakdown span {
+  color: var(--muted);
+}
+
+.pricebreakdown b {
+  font-variant-numeric: tabular-nums;
+}
+
+.pricebreakdown .pricebreakdown-total {
+  font-size: 15px;
+}
+
+.pricebreakdown .pricebreakdown-total span {
+  color: var(--text);
+}
+
+/* Covered stock codes */
+.codecell {
+  min-width: 200px;
+  white-space: normal;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.codecover {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--surface-subtle);
+  border: 1px dashed var(--border-strong);
+  border-radius: 7px;
+}
+
+.codecover:hover {
+  border-color: var(--accent);
+}
+
+.codecover svg {
+  flex-shrink: 0;
+}
+
+.codecover span {
+  white-space: nowrap;
+}
+
+.codecover code {
+  color: var(--text);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.codecover-all {
+  width: 100%;
+  justify-content: center;
+  padding: 32px 12px;
 }
 
 /* Buy stocks popup */

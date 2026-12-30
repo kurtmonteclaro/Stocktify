@@ -4,8 +4,8 @@ import type {ReactNode} from 'react'
 import {BrandLogo} from './brand'
 export {BrandLogo}
 export type Row=Record<string,any>
-export type Data={user:Row,testTools?:boolean,paymongoEnabled?:boolean,products:Row[],shopListings?:Row[],orders:Row[],resellers:Row[],stock:Row[],notifications:Row[],settings:Row,merchant:Row,sheet:Row|null,pricing:Row[],qrChannels?:Row[],merchantQrChannels?:Row[],instructions?:Row[],defectiveReports?:Row[],gallery?:Row[],chatGroups?:Row[],chatPeers?:Row[],chatMessages?:Row[],messagePresets?:Row[],merchantName:string}
-export type Ctx={d:Data,go:(v:string)=>void,refresh:()=>Promise<void>,act:(op:string,input?:unknown,msg?:string)=>Promise<any>,toast:(m:string)=>void,openOrder:(id:string)=>void}
+export type Data={user:Row,testTools?:boolean,testProducts?:Row[],paymongoEnabled?:boolean,products:Row[],shopListings?:Row[],orders:Row[],resellers:Row[],stock:Row[],notifications:Row[],settings:Row,merchant:Row,sheet:Row|null,pricing:Row[],qrChannels?:Row[],merchantQrChannels?:Row[],instructions?:Row[],defectiveReports?:Row[],gallery?:Row[],chatGroups?:Row[],chatPeers?:Row[],chatMessages?:Row[],messagePresets?:Row[],merchantName:string}
+export type Ctx={d:Data,go:(v:string)=>void,refresh:()=>Promise<void>,act:(op:string,input?:unknown,msg?:string)=>Promise<any>,toast:(m:string)=>void,openOrder:(id:string)=>void,openSale:(id:string)=>void}
 export const php=(c:number,dec=false)=>new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP',minimumFractionDigits:dec?2:0,maximumFractionDigits:dec?2:2}).format(Number(c||0)/100)
 export function orderNetTotal(o:Row):number{
  const discount=Math.max(0,Number(o.discount||0))
@@ -24,7 +24,9 @@ export function Brand(){return <BrandLogo size="md"/>}
 export function ProductIcon({name=''}:{name?:string}){const n=name.toLowerCase();const Icon=(n.includes('orb')?Flame:n.includes('kinah')?Diamond:n.includes('steam')?Gamepad2:n.includes('valorant')?Hexagon:n.includes('key')?KeyRound:Layers3) as typeof Flame;return <span className="producticon"><Icon size={16} strokeWidth={1.75}/></span>}
 export const isUnpaid=(o:Row)=>o.kind==='Purchase'&&o.status==='Completed'&&o.payment_status==='Unpaid'
 export const needsVerification=(o:Row)=>o.status==='Pending Verification'||isUnpaid(o)
+export const isPendingSale=(o:Row)=>o.kind==='Customer'&&o.status==='Waiting for Payment'
 export function statusLabel(o:Row):string{
+ if(isPendingSale(o)&&o.released_at)return 'DELIVERED - UNPAID'
  if(o.kind==='Purchase'){
   if(isUnpaid(o))return 'DELIVERED - UNPAID'
   if(o.status==='Pending'||o.status==='Awaiting Payment')return 'Pending Payment'

@@ -5,6 +5,7 @@ import {Button} from './ui/button'
 import {Dialog} from './ui/dialog'
 import {Form,Run,val} from './forms'
 import {type Ctx,type Row,Empty,Field,ProductIcon,Status,isUnpaid,php,statusLabel,upload} from './shared'
+import {formatCodes} from '@/lib/account-format'
 
 const STEPS = ['Item', 'Quantity', 'Payment'] as const
 
@@ -29,7 +30,7 @@ function paymentMethods(d: Ctx['d']): string[] {
     if (channel) return Boolean(channel.qr_path)
     return d.merchant.enabled && ((m === 'GCash' && d.merchant.gcash_qr) || (m === 'Metrobank' && d.merchant.bank_qr))
   })
-  return d.paymongoEnabled ? [...manual, 'QR Ph'] : manual
+  return d.paymongoEnabled && !d.user.is_tester ? [...manual, 'QR Ph'] : manual
 }
 
 export function BuyStockDialog({ d, act, toast, selected, close }: Ctx & { selected?: string; close: () => void }) {
@@ -254,6 +255,12 @@ function PayStep({ order, paused, act, back }: { order: Row; paused: boolean; ac
       <p className="buyhint">
         {order.qty} × {order.product_name}, held for you until {until}.
       </p>
+      {order.test && (
+        <p className="notice buywarning">
+          <AlertTriangle size={15} />
+          <span>This is a test order. Do not send real money. Just press I&apos;ve paid.</span>
+        </p>
+      )}
       {paused && !auto && (
         <p className="notice buywarning">
           <AlertTriangle size={15} />
@@ -299,7 +306,7 @@ function ResultStep({ order, codes, toast, close }: { order: Row; codes: string[
         <h3>{delivered ? 'Here is your stock' : waiting ? 'Waiting for the admin' : 'This order was not completed'}</h3>
         <Status value={statusLabel(order)} />
       </div>
-      {delivered && <pre className="deliverycode buycodes">{codes.join('\n')}</pre>}
+      {delivered && <pre className="deliverycode buycodes">{formatCodes(codes)}</pre>}
       {unpaid && (
         <p className="notice buywarning">
           <AlertTriangle size={15} />
@@ -312,7 +319,7 @@ function ResultStep({ order, codes, toast, close }: { order: Row; codes: string[
         {delivered && (
           <Button
             onClick={async () => {
-              await navigator.clipboard.writeText(codes.join('\n'))
+              await navigator.clipboard.writeText(formatCodes(codes))
               toast('Codes copied')
             }}
           >

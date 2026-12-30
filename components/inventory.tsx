@@ -1,6 +1,6 @@
 'use client'
 import {useMemo,useState} from 'react'
-import {Archive,ArrowDownToLine,ArrowRight,ArrowUpFromLine,Boxes,Copy,FileSpreadsheet,Image as ImageIcon,Layers3,Lock,Package,PackagePlus,Pencil,Plus,RotateCcw,TriangleAlert,Unlock,Wallet,ShoppingBag,TrendingUp,CircleDollarSign} from 'lucide-react'
+import {Archive,ArrowDownToLine,ArrowRight,ArrowUpFromLine,Boxes,Copy,Eye,EyeOff,FileSpreadsheet,Image as ImageIcon,Layers3,Lock,Package,PackagePlus,Pencil,Plus,RotateCcw,TriangleAlert,Unlock,Wallet,ShoppingBag,TrendingUp,CircleDollarSign} from 'lucide-react'
 import {type Ctx,type Row,Empty,Field,ProductIcon,SearchBox,SectionTitle,csv,download,orderNetTotal,orderProfit,php,Status} from './shared'
 import {Dialog} from './ui/dialog'
 import {Button} from './ui/button'
@@ -9,6 +9,7 @@ import {Metric} from './dashboard'
 import {CollapsibleGameGroups} from './collapsible-games'
 import {ItemGalleryDialog} from './gallery'
 import {detectStockCodeMode,parseRestockInput,parseStockCodes} from '@/lib/restock'
+import {formatCodes,parseAccount} from '@/lib/account-format'
 
 const PRESET_GAMES=['POE 2','AION 2']
 const PRESET_CATEGORIES=['Twitch Drop','Currency','Game Key','Digital Voucher']
@@ -207,7 +208,7 @@ function AddStockForm({p,d,submit}:{p?:Row,d:Ctx['d'],submit:(v:Row)=>Promise<vo
     codeMode==='key'
      ?'6. Paste Codes (Alphanumeric Keys · XXXX-XXXX-XXXX-XXXX)'
      :codeMode==='credential'
-      ?'6. Paste Codes (Twitch Drop · Auto-formats to USER : PASS)'
+      ?'6. Paste Codes (Twitch Drop · Keeps only username and password)'
       :'6. Paste Codes (Keys or USER : PASS)'
    }
    wide
@@ -220,7 +221,7 @@ function AddStockForm({p,d,submit}:{p?:Row,d:Ctx['d'],submit:(v:Row)=>Promise<vo
      codeMode==='key'
       ?'Paste 16 or 20-char alphanumeric keys (one per line), e.g.:\nMTES-3LZB-Z66H-9XC6-7BBZ\nABCD-1234-EFGH-5678'
       :codeMode==='credential'
-       ?'Paste raw Twitch Drop accounts (auto-formats to USER : PASS), e.g.:\n(CODE) player01 : SecretPass123\nUsername: player02 Password: SecretPass456\nplayer03\tSecretPass789'
+       ?'Paste raw Twitch Drop accounts (only the username and password are kept), e.g.:\n(CODE) player01 : SecretPass123\nUsername: player02 Password: SecretPass456\nplayer03\tSecretPass789'
        :'Paste alphanumeric keys (XXXX-XXXX-XXXX-XXXX) or credentials (USER : PASS), one per line'
     }
    />
@@ -233,7 +234,7 @@ function AddStockForm({p,d,submit}:{p?:Row,d:Ctx['d'],submit:(v:Row)=>Promise<vo
       {parsedCreds.detectedMode==='key'
        ?'Formatted as alphanumeric keys · Ready to add'
        :parsedCreds.detectedMode==='credential'
-        ?'Formatted to USER : PASS · Ready to add'
+        ?'Username and password found · Ready to add'
         :'Formatted & validated · Ready to add'}
      </small>
     )}
@@ -241,7 +242,7 @@ function AddStockForm({p,d,submit}:{p?:Row,d:Ctx['d'],submit:(v:Row)=>Promise<vo
    {hasPasted&&parsedCreds.entries.length>0&&<div className="codepreview" aria-label="Cleaned codes preview">
     <small>Cleaned preview ({parsedCreds.entries.length} {parsedCreds.entries.length===1?'entry':'entries'})</small>
     <ol>
-     {parsedCreds.entries.slice(0,50).map((entry,idx)=><li key={idx}><code>{entry}</code></li>)}
+     {parsedCreds.entries.slice(0,50).map((entry,idx)=><li key={idx}><code style={{whiteSpace:'pre-wrap'}}>{formatCodes(entry)}</code></li>)}
      {parsedCreds.entries.length>50&&<li><small>…and {parsedCreds.entries.length-50} more</small></li>}
     </ol>
    </div>}
@@ -348,7 +349,7 @@ function InstructionEditor({productId,initial,act}:{productId:string,initial:str
   </div>
  </div>
 }
-function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search,S]=useState(''),[state,set]=useState('All'),[sheetMode,setSheetMode]=useState<'sheet'|'notepad'>('sheet'),[busyId,setBusyId]=useState(''),[noteDrafts,setNoteDrafts]=useState<Record<string,string>>({}),[openInstr,setOpenInstr]=useState<string>(''),[galleryTarget,setGalleryTarget]=useState<{id:string,name:string}|null>(null),[priceTarget,setPriceTarget]=useState<{id:string,name:string,avgCost:number,sellPrice:number|null}|null>(null),[draftSellPrice,setDraftSellPrice]=useState('')
+function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search,S]=useState(''),[state,set]=useState('Available'),[showStats,setShowStats]=useState(false),[moreId,setMoreId]=useState(''),[revealed,setRevealed]=useState<string[]>([]),[showNotepad,setShowNotepad]=useState(false),[sheet,setSheet]=useState<{id:string,name:string}|null>(null),[sheetMode,setSheetMode]=useState<'sheet'|'notepad'>('sheet'),[busyId,setBusyId]=useState(''),[noteDrafts,setNoteDrafts]=useState<Record<string,string>>({}),[openInstr,setOpenInstr]=useState<string>(''),[galleryTarget,setGalleryTarget]=useState<{id:string,name:string}|null>(null),[priceTarget,setPriceTarget]=useState<{id:string,name:string,avgCost:number,sellPrice:number|null}|null>(null),[draftSellPrice,setDraftSellPrice]=useState('')
  const purchases=d.orders.filter(o=>o.kind==='Purchase'&&o.delivered),sales=d.orders.filter(o=>o.kind==='Customer'&&['Delivering','Completed'].includes(o.status)),pending=d.orders.filter(o=>o.kind==='Customer'&&['Pending','Waiting for Payment','Paid'].includes(o.status))
  const availableStock=d.stock.filter(s=>s.state==='Available')
  const instrMap=new Map<string,string>((d.instructions||[]).map((r:Row)=>[r.product_id,r.instructions||'']))
@@ -362,8 +363,11 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search
   productMap.set(item.product_id,existing)
  }
 
- const filteredStock=d.stock.filter(i=>(state==='All'||i.state===state)&&[i.product_name,i.game,i.category,i.subtype,i.secret,i.order_id,i.notes,i.state].join(' ').toLowerCase().includes(search.toLowerCase()))
- const notepadText=filteredStock.map(i=>`${i.secret||i.product_name}  |  ${i.state.toUpperCase()}${i.notes?`  |  ${i.notes}`:''}`).join('\n')
+ const openSheet=(id:string,name:string)=>{S('');set('Available');setRevealed([]);setShowNotepad(false);setSheet({id,name})}
+ const sheetStock=d.stock.filter(i=>!sheet?.id||i.product_id===sheet.id)
+ const filteredStock=sheetStock.filter(i=>(state==='All'||i.state===state)&&[i.product_name,i.game,i.category,i.subtype,i.secret,i.order_id,i.notes,i.state].join(' ').toLowerCase().includes(search.toLowerCase()))
+ const hasAccounts=filteredStock.some(i=>parseAccount(i.secret))
+ const notepadText=filteredStock.map(i=>`${i.secret?formatCodes(i.secret):i.product_name}${hasAccounts?'\n':'  |  '}${i.state.toUpperCase()}${i.notes?`  |  ${i.notes}`:''}`).join(hasAccounts?'\n\n':'\n')
  async function updateStockRow(item:Row,nextState:string,nextNotes?:string){
   setBusyId(item.id)
   try{
@@ -376,16 +380,16 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search
   }
  }
 
- const metrics=[['Available inventory',String(availableStock.length),Boxes],['Total purchases',php(purchases.reduce((n,o)=>n+o.net_revenue,0)),ShoppingBag],['Total sales',php(sales.reduce((n,o)=>n+orderNetTotal(o),0),true),Wallet],['Actual profit',php(sales.reduce((n,o)=>n+orderProfit(o),0),true),TrendingUp]] as const
- return <><SectionTitle title="My inventory" subtitle="Manage your stock directly in the built-in spreadsheet/notepad, set default selling prices, and flag defective items for Admin replacement or refund."><Button variant="default" onClick={()=>go('Buy Stock')}><ShoppingBag size={15}/>Buy stock</Button><Button disabled={!filteredStock.length} onClick={()=>csv('stockpulse-my-inventory.csv',filteredStock.map(i=>({product:i.product_name,game:i.game,category:i.category,subtype:i.subtype,code:i.secret||'',status:i.state.toUpperCase(),notes:i.notes||'',cost_php:Number(i.price||0)/100,order_id:i.order_id})))}><FileSpreadsheet size={15}/>Export Excel / CSV</Button><Button disabled={!filteredStock.length} onClick={async()=>{await navigator.clipboard.writeText(notepadText);toast('Stock list copied')}}><Copy size={15}/>Copy list</Button></SectionTitle><div className="metrics">{metrics.map(([l,v,i],k)=><Metric key={l} label={l} value={v} foot="All time" icon={i} color={['var(--accent)','var(--muted)','var(--text-secondary)','var(--good)'][k]} index={k} values={[]}/>)}</div>
- <section className="panel" style={{marginBottom:17}}>
-  <div className="panelheader"><div><h2><Boxes/>Categorized stock (Game → Category → Sub-type)</h2><p>Set default selling prices and delivery instructions per item to auto-fill Customer POs</p></div><span className="countpill">{productMap.size}</span></div>
+ const metrics=[['Expected profit',php(pending.reduce((n,o)=>n+orderProfit(o),0),true),CircleDollarSign,'From open customer orders'],['Total purchases',php(purchases.reduce((n,o)=>n+o.net_revenue,0)),ShoppingBag,'All time'],['Total sales',php(sales.reduce((n,o)=>n+orderNetTotal(o),0),true),Wallet,'All time'],['Actual profit',php(sales.reduce((n,o)=>n+orderProfit(o),0),true),TrendingUp,'All time']] as const
+ return <><SectionTitle title="My inventory" subtitle="Your available stock, grouped by game."><Button aria-expanded={showStats} onClick={()=>setShowStats(v=>!v)}><TrendingUp size={15}/>{showStats?'Hide analytics':'Analytics'}</Button><Button disabled={!d.stock.length} onClick={()=>openSheet('','All stock')}><FileSpreadsheet size={15}/>All codes</Button><Button variant="default" onClick={()=>go('Buy Stock')}><ShoppingBag size={15}/>Buy stock</Button></SectionTitle>
+ {showStats&&<div className="metrics">{metrics.map(([l,v,icon,foot],k)=><Metric key={l} label={l} value={v} foot={foot} icon={icon} color={['var(--accent)','var(--muted)','var(--text-secondary)','var(--good)'][k]} index={k} values={[]}/>)}</div>}
+ <section className="panel">
   <CollapsibleGameGroups
    items={Array.from(productMap.values())}
    getGame={g=>g.game}
    getAvailable={g=>g.qty}
    getSubtypeKey={g=>`${g.category}::${g.subtype}`}
-   emptyText="Your confirmed purchased stock will appear here once approved by the admin."
+   emptyText="You have no available stock. Press Buy stock to get some."
    renderBody={group=>{
     const catMap=new Map<string,Map<string,ProductGroup[]>>()
     for(const prod of group.items){
@@ -410,14 +414,18 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search
           <div className="productcell"><ProductIcon name={g.name}/><span><b>{g.name}</b><small>{g.category} → {g.subtype} · Cost <span className="tabular">{php(avgCost,true)}</span> · Sell <b className="tabular">{savedSell!=null?php(savedSell,true):'Not set'}</b></small></span></div>
           <div className="actions">
            <span className="countpill">{g.qty} avail</span>
-           <Button size="sm" onClick={()=>setGalleryTarget({id:g.id,name:g.name})}><ImageIcon size={12}/>Gallery{galleryCount>0?` (${galleryCount})`:''}</Button>
-           <Button size="sm" onClick={()=>{setPriceTarget({id:g.id,name:g.name,avgCost,sellPrice:savedSell});setDraftSellPrice(((savedSell??avgCost)/100).toFixed(2))}}><Pencil size={12}/>{savedSell!=null?'Edit sell price':'Set sell price'}</Button>
-           <Button size="sm" onClick={()=>setOpenInstr(isOpen?'':g.id)}>{savedText?'Edit instructions':'Add instructions'}</Button>
+           <Button size="sm" aria-expanded={moreId===g.id} onClick={()=>setMoreId(moreId===g.id?'':g.id)}>{moreId===g.id?'Less':'More'}</Button>
+           <Button size="sm" onClick={()=>openSheet(g.id,g.name)}>View codes</Button>
            <Button size="sm" variant="default" onClick={()=>go('Customer PO#'+g.id)}>Sell <ArrowRight size={12}/></Button>
           </div>
          </div>
-         {savedText&&!isOpen&&<p className="instr-preview"><b>Saved instructions:</b> {savedText}</p>}
-         {isOpen&&<InstructionEditor key={g.id+'-'+savedText} productId={g.id} initial={savedText} act={act}/>}
+         {moreId===g.id&&<div className="actionbar">
+           <Button size="sm" onClick={()=>setGalleryTarget({id:g.id,name:g.name})}><ImageIcon size={12}/>Gallery{galleryCount>0?` (${galleryCount})`:''}</Button>
+           <Button size="sm" onClick={()=>{setPriceTarget({id:g.id,name:g.name,avgCost,sellPrice:savedSell});setDraftSellPrice(((savedSell??avgCost)/100).toFixed(2))}}><Pencil size={12}/>{savedSell!=null?'Edit sell price':'Set sell price'}</Button>
+           <Button size="sm" onClick={()=>setOpenInstr(isOpen?'':g.id)}>{savedText?'Edit instructions':'Add instructions'}</Button>
+         </div>}
+         {moreId===g.id&&savedText&&!isOpen&&<p className="instr-preview"><b>Saved instructions:</b> {savedText}</p>}
+         {moreId===g.id&&isOpen&&<InstructionEditor key={g.id+'-'+savedText} productId={g.id} initial={savedText} act={act}/>}
         </div>
        })}
       </div>)}
@@ -442,21 +450,18 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search
    </div>
   </Form>
  </Dialog>}
- <section className="panel">
-  <div className="panelheader">
-   <div>
-    <h2><FileSpreadsheet/>Stock sheet &amp; notepad</h2>
-    <p>View your user : pass / codes directly and switch any item to DEFECTIVE, FOR REPLACEMENT, or FOR REFUND to notify Admin immediately</p>
-   </div>
-   <div className="actions">
+ {sheet&&<Dialog wide title={'Codes · '+sheet.name} close={()=>setSheet(null)}>
+  <p>Is something wrong with a code? Change its status and the admin is told right away.</p>
+  <div className="actionbar" style={{marginBottom:12}}>
     <Button size="sm" variant={sheetMode==='sheet'?'default':'outline'} onClick={()=>setSheetMode('sheet')}>Sheet view</Button>
-    <Button size="sm" variant={sheetMode==='notepad'?'default':'outline'} onClick={()=>setSheetMode('notepad')}>Notepad view</Button>
-   </div>
+    <Button size="sm" variant={sheetMode==='notepad'?'default':'outline'} onClick={()=>{setShowNotepad(false);setSheetMode('notepad')}}>Notepad view</Button>
+    <Button size="sm" disabled={!filteredStock.length} onClick={()=>csv('stockpulse-my-inventory.csv',filteredStock.map(i=>({product:i.product_name,game:i.game,category:i.category,subtype:i.subtype,username:parseAccount(i.secret)?.username||'',password:parseAccount(i.secret)?.password||'',code:parseAccount(i.secret)?'':i.secret||'',status:i.state.toUpperCase(),notes:i.notes||'',cost_php:Number(i.price||0)/100,order_id:i.order_id})))}><FileSpreadsheet size={13}/>Export CSV</Button>
+    <Button size="sm" disabled={!filteredStock.length} onClick={async()=>{await navigator.clipboard.writeText(notepadText);toast('Stock list copied')}}><Copy size={13}/>Copy list</Button>
   </div>
   <div className="toolbar">
-   <SearchBox placeholder="Search code, user : pass, product, order, or notes…" value={search} set={S}/>
+   <SearchBox placeholder="Search code, username, product, order, or notes…" value={search} set={S}/>
    <select value={state} onChange={e=>set(e.target.value)} aria-label="Stock status">
-    <option value="All">All statuses ({d.stock.length})</option>
+    <option value="All">All statuses ({sheetStock.length})</option>
     <option value="Available">Available</option>
     <option value="Sold">Sold</option>
     <option value="Defective">DEFECTIVE</option>
@@ -465,7 +470,9 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search
     <option value="Reserved">Reserved</option>
    </select>
   </div>
-  {sheetMode==='notepad'?(
+  {sheetMode==='notepad'&&!showNotepad?(
+   <button type="button" className="codecover codecover-all" onClick={()=>setShowNotepad(true)}><Eye size={15}/>Click to reveal {filteredStock.length} {filteredStock.length===1?'code':'codes'}</button>
+  ):sheetMode==='notepad'?(
    <div style={{padding:'12px 16px 16px'}}>
     <textarea
      readOnly
@@ -483,36 +490,23 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search
     <table>
      <thead>
       <tr>
-       <th>Product</th>
-       <th>User : Pass / Code</th>
        <th>Status</th>
        <th>Notes</th>
-       <th>Cost / Order</th>
+       <th>Cost</th>
+       <th>Code</th>
       </tr>
      </thead>
      <tbody>
       {filteredStock.map(i=>{
        const noteVal=noteDrafts[i.id]!==undefined?noteDrafts[i.id]:(i.notes||'')
-       const isReserved=i.state==='Reserved'
+       const isReserved=i.state==='Reserved',shown=revealed.includes(i.id)
        return <tr key={i.id}>
-        <td>
-         <div className="productcell">
-          <ProductIcon name={i.product_name}/>
-          <span><b>{i.product_name}</b><small>{i.game} · {i.subtype}</small></span>
-         </div>
-        </td>
-        <td>
-         <div style={{display:'flex',alignItems:'center',gap:6}}>
-          <code style={{fontSize:12,wordBreak:'break-all'}}>{i.secret||'—'}</code>
-          {i.secret&&<button type="button" className="iconbtn ghost" aria-label="Copy code" onClick={async()=>{await navigator.clipboard.writeText(i.secret);toast('Code copied')}}><Copy size={12}/></button>}
-         </div>
-        </td>
         <td>
          {isReserved?(
           <Status value="Reserved"/>
          ):(
           <select
-           aria-label={`Status for ${i.secret||i.product_name}`}
+           aria-label={`Status for ${i.product_name}`}
            value={i.state}
            disabled={busyId===i.id}
            onChange={e=>updateStockRow(i,e.target.value)}
@@ -540,7 +534,16 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search
         </td>
         <td>
          <span className="amount">{php(i.price)}</span>
-         <small style={{display:'block'}}><button className="textlink" onClick={()=>openOrder(i.order_id)}>{i.order_id}</button></small>
+         <small style={{display:'block'}}><button className="textlink" onClick={()=>{setSheet(null);openOrder(i.order_id)}}>{i.order_id}</button></small>
+        </td>
+        <td>
+         {i.secret?<div className="codecell">
+          <button type="button" className="codecover" aria-label={shown?'Hide code':'Reveal code'} aria-expanded={shown} onClick={()=>setRevealed(v=>shown?v.filter(x=>x!==i.id):[...v,i.id])}>
+           {shown?<EyeOff size={13}/>:<Eye size={13}/>}{shown?<code style={{whiteSpace:'pre-wrap',textAlign:'left'}}>{formatCodes(i.secret)}</code>:<span>Click to reveal</span>}
+          </button>
+          <button type="button" className="iconbtn ghost" aria-label="Copy code" title="Copy code" onClick={async()=>{await navigator.clipboard.writeText(formatCodes(i.secret));toast('Code copied')}}><Copy size={13}/></button>
+         </div>:'—'}
+         {!sheet.id&&<small>{i.product_name}</small>}
         </td>
        </tr>
       })}
@@ -548,6 +551,6 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search
     </table>
    </div>
   )}
-  {!d.stock.length&&<Empty>Your confirmed purchased stock will appear here once approved by the admin.</Empty>}
- </section><section className="panel formpanel" style={{marginTop:17}}><h2><CircleDollarSign/>Estimated profit</h2><strong className="tabular">{php(pending.reduce((n,o)=>n+orderProfit(o),0),true)}</strong><p>From open customer orders</p><h2>Recent orders</h2>{d.orders.slice(0,4).map(o=><button className="listrow" key={o.id} onClick={()=>openOrder(o.id)}>{o.product_name}<span>{o.order_number?`Order #${o.order_number}`:o.id}</span><b className="tabular">{php(orderNetTotal(o),true)}</b></button>)}</section></>
+  {!filteredStock.length&&sheetMode==='sheet'&&<Empty>No codes match this filter.</Empty>}
+ </Dialog>}</>
 }

@@ -6,6 +6,7 @@ import {Dialog} from './ui/dialog'
 import {Form,val} from './forms'
 import {Metric} from './dashboard'
 import {type Ctx,type Row,Empty,Field,ProductIcon,SearchBox,SectionTitle,Status,csv,date,php} from './shared'
+import {formatCodes} from '@/lib/account-format'
 
 export function DefectiveLog(ctx: Ctx) {
   const { d, act, openOrder, toast } = ctx
@@ -60,8 +61,8 @@ export function DefectiveLog(ctx: Ctx) {
                 product: r.product_name,
                 qty: r.qty,
                 refund_due_php: Number(r.refund_due || 0) / 100,
-                defective_code: r.defective_code,
-                replacement_code: r.replacement_code,
+                defective_code: formatCodes(r.defective_code),
+                replacement_code: formatCodes(r.replacement_code),
                 reseller_notes: r.reseller_notes,
                 admin_notes: r.admin_notes,
                 status: r.status,
@@ -172,16 +173,16 @@ export function DefectiveLog(ctx: Ctx) {
                   </td>
                   <td>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 220 }}>
-                      <code style={{ fontSize: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{r.defective_code || '—'}</code>
+                      <code style={{ fontSize: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{formatCodes(r.defective_code) || '—'}</code>
                       {r.replacement_code && (
                         <small style={{ color: 'var(--good)', display: 'flex', alignItems: 'center', gap: 4 }}>
-                          Replaced: <code style={{ fontSize: 11 }}>{r.replacement_code}</code>
+                          Replaced: <code style={{ fontSize: 11, whiteSpace: 'pre-wrap' }}>{formatCodes(r.replacement_code)}</code>
                           <button
                             type="button"
                             className="iconbtn ghost"
                             aria-label="Copy replacement code"
                             onClick={async () => {
-                              await navigator.clipboard.writeText(r.replacement_code)
+                              await navigator.clipboard.writeText(formatCodes(r.replacement_code))
                               toast('Replacement code copied')
                             }}
                           >
@@ -251,7 +252,7 @@ export function DefectiveLog(ctx: Ctx) {
           </div>
           <div className="kv">
             <span>Defective code</span>
-            <b style={{ fontFamily: 'monospace', fontSize: 12 }}>{replaceTarget.defective_code || '—'}</b>
+            <b style={{ fontFamily: 'monospace', fontSize: 12, whiteSpace: 'pre-wrap' }}>{formatCodes(replaceTarget.defective_code) || '—'}</b>
           </div>
           <div className="kv">
             <span>Reseller note</span>

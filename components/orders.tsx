@@ -1,17 +1,20 @@
 'use client'
 import {useCallback,useEffect,useMemo,useState} from 'react'
-import {AlertTriangle,ArrowDownToLine,CheckCircle2,ChevronLeft,ChevronRight,Copy,Download,ExternalLink,FileText,Image as ImageIcon,Plus,QrCode,RefreshCw,Settings2,ShoppingCart,StickyNote} from 'lucide-react'
+import {AlertTriangle,ArrowDownToLine,CheckCircle2,ChevronDown,ChevronLeft,ChevronRight,Copy,Download,ExternalLink,FileText,Image as ImageIcon,Plus,QrCode,RefreshCw,Settings2,ShoppingCart,StickyNote} from 'lucide-react'
 import {Button} from './ui/button'
 import {Dialog} from './ui/dialog'
 import {Form,Run,val} from './forms'
 import {ItemGalleryDialog,copyImageToClipboard} from './gallery'
-import {type Ctx,type Row,Brand,Empty,Field,ProductIcon,SectionTitle,SearchBox,Status,csv,date,download,isUnpaid,needsVerification,orderNetTotal,orderProfit,php,receipt,statusLabel,upload,timestamp} from './shared'
+import {type Ctx,type Row,Brand,Empty,Field,ProductIcon,SectionTitle,SearchBox,Status,csv,date,download,isUnpaid,needsVerification,php,receipt,statusLabel,upload,timestamp} from './shared'
+
+import {formatCodes,parseAccount} from '@/lib/account-format'
 
 function formatDeliveryCopy(card: Row) {
-  const codeText = Array.isArray(card.codes) ? card.codes.join('\n') : String(card.codes || '—')
+  const codes: string[] = Array.isArray(card.codes) ? card.codes : []
+  const codeText = codes.some(parseAccount) ? formatCodes(codes) : `Code: ${codes.join('\n') || '—'}`
   const parts = [
     `Item: ${card.product_name || '—'}`,
-    `Code: ${codeText}`,
+    codeText,
     `Instructions: ${card.instructions || '—'}`,
   ]
   if (card.notes && String(card.notes).trim()) {
@@ -23,7 +26,7 @@ function formatDeliveryCopy(card: Row) {
   return parts.join('\n\n')
 }
 
-function DeliveryCard({ card, toast }: { card: Row; toast: (m: string) => void }) {
+export function DeliveryCard({ card, toast }: { card: Row; toast: (m: string) => void }) {
   const codes: string[] = Array.isArray(card.codes) ? card.codes : []
   return (
     <div className="deliverycard">
@@ -41,8 +44,8 @@ function DeliveryCard({ card, toast }: { card: Row; toast: (m: string) => void }
         <div className="deliveryval">{card.product_name || '—'}</div>
       </div>
       <div className="deliveryrow">
-        <span className="deliverylabel">Code:</span>
-        <pre className="deliverycode">{codes.length ? codes.join('\n') : '—'}</pre>
+        <span className="deliverylabel">{codes.some(parseAccount) ? 'Account:' : 'Code:'}</span>
+        <pre className="deliverycode">{codes.length ? formatCodes(codes) : '—'}</pre>
       </div>
       <div className="deliveryrow">
         <span className="deliverylabel">Instructions:</span>
@@ -351,16 +354,16 @@ export function Orders(ctx: Ctx & { view: string; owner?: string }) {
                       </small>
                     </td>
                     <td>
-                      <code style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{r.defective_code || '—'}</code>
+                      <code style={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{formatCodes(r.defective_code) || '—'}</code>
                     </td>
                     <td>
                       {r.replacement_code ? (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <code style={{ fontSize: 12, whiteSpace: 'pre-wrap', color: 'var(--good)' }}>{r.replacement_code}</code>
+                          <code style={{ fontSize: 12, whiteSpace: 'pre-wrap', color: 'var(--good)' }}>{formatCodes(r.replacement_code)}</code>
                           <Button
                             size="sm"
                             onClick={async () => {
-                              await navigator.clipboard.writeText(r.replacement_code)
+                              await navigator.clipboard.writeText(formatCodes(r.replacement_code))
                               ctx.toast('Replacement code copied')
                             }}
                           >
@@ -470,6 +473,37 @@ export function Orders(ctx: Ctx & { view: string; owner?: string }) {
   )
 }
 
+export function PriceBreakdown({ subtotal, discount, total, cost, profit }: { subtotal: number; discount: number; total: number; cost: number; profit: number }) {
+  return (
+    <div className="pricebreakdown wide">
+      {discount > 0 && (
+        <>
+          <div>
+            <span>Subtotal</span>
+            <b>{php(subtotal, true)}</b>
+          </div>
+          <div>
+            <span>Discount</span>
+            <b>-{php(discount, true)}</b>
+          </div>
+        </>
+      )}
+      <div className="pricebreakdown-total">
+        <span>Net total</span>
+        <b>{php(total, true)}</b>
+      </div>
+      <div>
+        <span>Cost</span>
+        <b>{php(cost, true)}</b>
+      </div>
+      <div>
+        <span>Profit</span>
+        <b className={profit >= 0 ? 'positive' : 'negative'}>{php(profit, true)}</b>
+      </div>
+    </div>
+  )
+}
+
 export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
   const { d, act, go, toast } = ctx
   const isAdmin = d.user.role === 'ADMIN'
@@ -544,21 +578,22 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
   const [qrDialog, setQrDialog] = useState('')
   const [request, setRequest] = useState(() => crypto.randomUUID())
 
-  // Stage tracking: 1 = Create, 2 = Waiting for Payment (PAID button), 3 = Released Delivery Card
-  const [activeOrderId, setActiveOrderId] = useState('')
-  const [deliveryCard, setDeliveryCard] = useState<Row | null>(null)
-  const [paidRef, setPaidRef] = useState('')
+  const [showRecent, setShowRecent] = useState(false)
   const [poModalOpen, setPoModalOpen] = useState(() => Boolean(ctx.selected))
   const [showExtras, setShowExtras] = useState(false)
   const [galleryTarget, setGalleryTarget] = useState<{ id: string; name: string } | null>(null)
 
-  // Sync default instructions & saved default selling price when selected product changes
+  function loadDefaults(product?: Row) {
+    if (!product) return
+    setInstructions(instrMap.get(product.id) || '')
+    const defaultSell = !isAdmin && sellPriceMap.has(product.id) ? sellPriceMap.get(product.id)! : Number(product.price)
+    setPrice((defaultSell / 100).toFixed(2))
+  }
+  // Only when the item changes. The background refresh rebuilds the maps every few seconds and must not undo typed values.
   useEffect(() => {
-    if (!p) return
-    setInstructions(instrMap.get(p.id) || '')
-    const defaultSell = !isAdmin && sellPriceMap.has(p.id) ? sellPriceMap.get(p.id)! : Number(p.price)
-    setPrice(String((defaultSell / 100).toFixed(2)))
-  }, [p?.id, isAdmin, instrMap, sellPriceMap])
+    loadDefaults(p)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p?.id])
 
   const selectedChannel = qrChannels.find((c) => c.id === selectedChannelId)
   const methodLabel = selectedChannel ? `${selectedChannel.label} (QR ${selectedChannel.slot})` : 'Cash'
@@ -593,20 +628,15 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
   const totalCost = isAdmin ? Number(p?.unitCost || 0) * qty : units.slice(0, qty).reduce((sum, item) => sum + Number(item.price || 0), 0)
   const profit = netTotal - totalCost
 
-  const activeOrder = d.orders.find((o) => o.id === activeOrderId)
-  const stage = deliveryCard ? 3 : activeOrder ? 2 : 1
   const recentCustomerPOs = d.orders.filter((o) => o.kind === 'Customer').slice(0, 8)
   const openResellerPO = (productId?: string) => {
-    if (productId) {
-      setId(productId)
-      setQty(1)
-    }
+    const next = products.find((r) => r.id === (productId || id)) || products[0]
+    if (next) setId(next.id)
+    loadDefaults(next)
+    setQty(1)
     setDiscount('0')
     setCustomMsg('')
     setPresetLabel('')
-    setActiveOrderId('')
-    setDeliveryCard(null)
-    setPaidRef('')
     setShowExtras(false)
     setRequest(crypto.randomUUID())
     setPoModalOpen(true)
@@ -687,16 +717,13 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
           )}
         </section>
 
-        <section className="panel">
-          <div className="panelheader">
-            <div>
-              <h2>
-                <FileText /> Recent customer POs
-              </h2>
-              <p>Re-open any pending order to confirm payment and release codes</p>
-            </div>
-            <span className="countpill">{recentCustomerPOs.length}</span>
-          </div>
+        <div>
+          <Button aria-expanded={showRecent} onClick={() => setShowRecent((v) => !v)}>
+            <FileText size={15} /> Recent customer POs ({recentCustomerPOs.length})
+            <ChevronDown size={15} style={{ transform: showRecent ? 'rotate(180deg)' : undefined }} />
+          </Button>
+        </div>
+        {showRecent && <section className="panel">
           <div className="tablewrap">
             <table>
               <thead>
@@ -722,21 +749,16 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                     <td className="amount">{php(o.total, true)}</td>
                     <td>{o.method}</td>
                     <td>
-                      <Status value={o.status} />
+                      <Status value={statusLabel(o)} />
                     </td>
                     <td>
                       {['Pending', 'Waiting for Payment'].includes(o.status) ? (
                         <Button
                           size="sm"
                           variant="default"
-                          onClick={() => {
-                            setActiveOrderId(o.id)
-                            setDeliveryCard(null)
-                            setPaidRef('')
-                            setPoModalOpen(true)
-                          }}
+                          onClick={() => ctx.openOrder(o.id)}
                         >
-                          <CheckCircle2 size={13} /> Mark PAID
+                          <CheckCircle2 size={13} /> Continue
                         </Button>
                       ) : (
                         <Button size="sm" onClick={() => ctx.openOrder(o.id)}>
@@ -750,124 +772,25 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
             </table>
             {!recentCustomerPOs.length && <Empty>No customer orders yet. Click New Purchase Order above to start.</Empty>}
           </div>
-        </section>
+        </section>}
 
         {poModalOpen && (
           <Dialog
-            wide
-            title={
-              stage === 3
-                ? 'Released delivery card'
-                : stage === 2 && activeOrder
-                  ? `Waiting for payment · ${activeOrder.order_number ? `Order #${activeOrder.order_number}` : activeOrder.id}`
-                  : 'New customer purchase order'
-            }
+            title="New customer purchase order"
             close={() => setPoModalOpen(false)}
           >
-            <div className="stepper" aria-label="Customer PO stages" style={{ marginBottom: 14 }}>
-              <span className={stage > 1 ? 'done' : 'active'}>
-                <b>1</b> Order &amp; QR
+            <div className="stepper postepper" aria-label="Customer PO stages">
+              <span className="active">
+                <b>1</b> Order
               </span>
-              <span className={stage > 2 ? 'done' : stage === 2 ? 'active' : ''}>
-                <b>2</b> Confirm PAID
+              <span>
+                <b>2</b> Payment
               </span>
-              <span className={stage === 3 ? 'active' : ''}>
-                <b>3</b> Release Code
+              <span>
+                <b>3</b> Code
               </span>
             </div>
 
-            {stage === 3 && deliveryCard && (
-              <>
-                <DeliveryCard card={deliveryCard} toast={toast} />
-                <div className="actionbar">
-                  {deliveryCard.status === 'Delivering' && (
-                    <Run
-                      run={async () => {
-                        await act('customerStatus', { id: deliveryCard.id, status: 'Completed', reference: '' }, 'Order marked completed')
-                        setDeliveryCard({ ...deliveryCard, status: 'Completed' })
-                      }}
-                    >
-                      Mark Completed
-                    </Run>
-                  )}
-                  <Button variant="default" onClick={() => openResellerPO(p?.id)}>
-                    New order
-                  </Button>
-                  <Button onClick={() => setPoModalOpen(false)}>Done</Button>
-                </div>
-              </>
-            )}
-
-            {stage === 2 && activeOrder && (
-              <>
-                <div className="po-focus-summary">
-                  <div>
-                    <small style={{ color: 'var(--muted)' }}>
-                      {activeOrder.buyer} · {activeOrder.qty} × {activeOrder.product_name}
-                      {Number(activeOrder.discount || 0) > 0 ? ` · -${php(activeOrder.discount, true)} discount` : ''}
-                    </small>
-                    <b style={{ display: 'block', fontSize: 18 }} className="amount">
-                      {php(orderNetTotal(activeOrder), true)}
-                    </b>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <small style={{ color: 'var(--muted)' }}>Profit</small>
-                    <b
-                      style={{ display: 'block' }}
-                      className={orderProfit(activeOrder) >= 0 ? 'positive amount' : 'negative amount'}
-                    >
-                      {php(orderProfit(activeOrder), true)}
-                    </b>
-                  </div>
-                </div>
-
-                {qrUrl && (
-                  <div className="qrbox" style={{ marginBottom: 14 }}>
-                    <small>{activeOrder.method}</small>
-                    <img className="paymentqr" src={qrUrl} alt="Reseller payment QR" />
-                    <div className="actionbar" style={{ justifyContent: 'center' }}>
-                      <Button size="sm" variant="default" onClick={() => copyImageToClipboard(qrUrl, toast, 'Payment QR')}>
-                        <Copy size={13} /> Copy QR image
-                      </Button>
-                      <a className="btn outline sm" href={qrUrl} download={`order-${activeOrder.order_number || activeOrder.id}-qr.png`}>
-                        <Download size={13} /> Download
-                      </a>
-                    </div>
-                  </div>
-                )}
-
-                <Field label="Payment reference (optional)" wide>
-                  <input value={paidRef} onChange={(e) => setPaidRef(e.target.value)} placeholder="Customer payment reference" />
-                </Field>
-
-                <div className="actionbar" style={{ marginTop: 14 }}>
-                  <Run
-                    primary
-                    run={async () => {
-                      const card = await act(
-                        'releaseCustomerOrder',
-                        { id: activeOrder.id, reference: paidRef },
-                        'Order marked PAID · Code released',
-                      )
-                      setDeliveryCard(card)
-                    }}
-                  >
-                    <CheckCircle2 size={15} /> PAID — Release Code
-                  </Run>
-                  <Run
-                    run={async () => {
-                      await act('customerStatus', { id: activeOrder.id, status: 'Cancelled', reference: '' }, 'Order cancelled')
-                      setActiveOrderId('')
-                      setPoModalOpen(false)
-                    }}
-                  >
-                    Cancel order
-                  </Run>
-                </div>
-              </>
-            )}
-
-            {stage === 1 && (
               <Form
                 label="Create Order"
                 run={async (f) => {
@@ -890,8 +813,9 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                     },
                     'Order created · Waiting for Payment',
                   )
-                  setActiveOrderId(result.id)
                   setRequest(crypto.randomUUID())
+                  setPoModalOpen(false)
+                  ctx.openSale(result.id)
                 }}
               >
                 <Field label="Customer name" wide>
@@ -933,15 +857,17 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                   </div>
                 </Field>
 
+                <div className="poamounts wide">
                 <Field label={`Qty (${max} avail)`}>
                   <input type="number" min={1} max={max || 1} value={qty || ''} required onChange={(e) => setQty(Number(e.target.value))} />
                 </Field>
-                <Field label="Unit sell price (₱)">
+                <Field label="Unit price (₱)">
                   <input type="number" min="0" step=".01" required value={price} onChange={(e) => setPrice(e.target.value)} />
                 </Field>
-                <Field label="Discount (₱)" wide>
+                <Field label="Discount (₱)">
                   <input type="number" min="0" step=".01" value={discount} onChange={(e) => setDiscount(e.target.value)} />
                 </Field>
+                </div>
 
                 <div className="field wide">
                   <span className="fieldlabel-row">
@@ -987,28 +913,14 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                   </div>
                 )}
 
-                <div className="po-focus-summary wide">
-                  <div>
-                    <small style={{ color: 'var(--muted)' }}>
-                      Net total{discountCents > 0 ? ` (${php(subtotal, true)} - ${php(discountCents, true)})` : ''}
-                    </small>
-                    <b style={{ display: 'block', fontSize: 17 }} className="amount">
-                      {php(netTotal, true)}
-                    </b>
-                  </div>
-                  <div>
-                    <small style={{ color: 'var(--muted)' }}>Cost</small>
-                    <b style={{ display: 'block' }} className="amount">
-                      {php(totalCost, true)}
-                    </b>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <small style={{ color: 'var(--muted)' }}>Profit</small>
-                    <b style={{ display: 'block' }} className={profit >= 0 ? 'positive amount' : 'negative amount'}>
-                      {php(profit, true)}
-                    </b>
-                  </div>
-                </div>
+                {qty > max ? (
+                  <p className="notice buywarning wide" role="alert">
+                    <AlertTriangle size={15} />
+                    <span>Only {max} available. Lower the quantity to see the total and profit.</span>
+                  </p>
+                ) : (
+                  <PriceBreakdown subtotal={subtotal} discount={discountCents} total={netTotal} cost={totalCost} profit={profit} />
+                )}
 
                 {messagePresets.length > 0 && (
                   <div className="field wide">
@@ -1082,7 +994,6 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                   </>
                 )}
               </Form>
-            )}
           </Dialog>
         )}
 
@@ -1244,12 +1155,12 @@ export function OrderDetail(ctx: Ctx & { o: Row; close: () => void }) {
               {r.replacement_code && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
                   <small style={{ color: 'var(--good)' }}>
-                    Replacement: <code>{r.replacement_code}</code>
+                    Replacement: <code style={{ display: 'block', whiteSpace: 'pre-wrap' }}>{formatCodes(r.replacement_code)}</code>
                   </small>
                   <Button
                     size="sm"
                     onClick={async () => {
-                      await navigator.clipboard.writeText(r.replacement_code)
+                      await navigator.clipboard.writeText(formatCodes(r.replacement_code))
                       toast('Replacement code copied')
                     }}
                   >

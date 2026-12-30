@@ -82,8 +82,25 @@ const INLINE_CRED_RE =
 const USER_ONLY_RE = /^(?:user(?:name)?|login|id|email|acc(?:ount)?)\s*[:=\-]\s*([^\s|,;/]+)$/i
 const PASS_ONLY_RE = /^(?:pass(?:word)?|pw|pwd)\s*[:=\-]\s*(\S+(?:\s+\S+)*)$/i
 
+const LOGIN_LABEL = /логин\s*(?:\(\s*login\s*\))?|login\s*\(\s*логин\s*\)/giu
+const PASSWORD_LABEL = /пароль\s*(?:\(\s*password\s*\))?|password\s*\(\s*пароль\s*\)/giu
+
+/** Reads supplier text such as "Twitch☑️Логин(login): user☑️ Пароль(password): pass☑️". */
+export function parseSupplierAccount(raw: string): { username: string; password: string } | null {
+  // More than one login or password (for example a separate email password): leave it alone.
+  if (raw.match(LOGIN_LABEL)?.length !== 1 || raw.match(PASSWORD_LABEL)?.length !== 1) return null
+  const text = raw
+    .replace(LOGIN_LABEL, ' <login> ')
+    .replace(PASSWORD_LABEL, ' <password> ')
+    .replace(/[\p{Extended_Pictographic}\u2713\u2714\uFE0F\u200D]/gu, ' ')
+  const match = text.match(/<login>\s*[:=\-]\s*(\S+)[\s|,;/]+<password>\s*[:=\-]\s*(\S+)/)
+  return match ? { username: match[1], password: match[2] } : null
+}
+
 function cleanCredentialLine(rawLine: string): string | null {
   if (!rawLine.trim() || /^[-=_*#|]+$/.test(rawLine.trim())) return null
+  const supplier = parseSupplierAccount(rawLine)
+  if (supplier) return `${supplier.username} : ${supplier.password}`
   let line = stripPrefixes(rawLine)
 
   // Match inline labeled credentials like "Username: foo Password: bar" or "User: foo | Pass: bar"
@@ -138,6 +155,19 @@ export function parseStockCodes(raw: string, mode: StockCodeMode = 'auto'): Cred
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].trim()
     if (!trimmed || /^[-=_*#|]+$/.test(trimmed)) continue
+
+    // Support supplier text whose login and password are on separate lines
+    if (mode !== 'key' && !parseSupplierAccount(trimmed) && /логин/iu.test(trimmed)) {
+      let nextIdx = i + 1
+      while (nextIdx < lines.length && !lines[nextIdx].trim()) nextIdx++
+      const supplier = nextIdx < lines.length ? parseSupplierAccount(`${trimmed}\n${lines[nextIdx]}`) : null
+      if (supplier) {
+        entries.push(`${supplier.username} : ${supplier.password}`)
+        credCount++
+        i = nextIdx
+        continue
+      }
+    }
 
     // Support two-line "Username: foo" + "Password: bar" pairs in credential or auto mode
     if (mode !== 'key') {

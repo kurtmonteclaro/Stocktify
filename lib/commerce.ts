@@ -443,6 +443,24 @@ export async function createChatGroup(q:Query,adminId:string,input:unknown){
  await q.query('insert into chat_group_members(group_id,user_id) select $1,unnest($2::uuid[]) on conflict do nothing',[grp.id,allMembers])
  return grp
 }
+export async function addChatGroupMember(q:Query,adminId:string,input:unknown){
+ await active(q,adminId,'ADMIN')
+ const d=z.object({groupId:z.uuid(),userId:z.uuid()}).strict().parse(input)
+ const grp=await one(q,'select id from chat_groups where id=$1',[d.groupId])
+ check(grp,'Group chat not found.',404)
+ await activeUser(q,d.userId)
+ await q.query('insert into chat_group_members(group_id,user_id) values($1,$2) on conflict do nothing',[d.groupId,d.userId])
+ return {groupId:d.groupId,userId:d.userId}
+}
+export async function removeChatGroupMember(q:Query,adminId:string,input:unknown){
+ await active(q,adminId,'ADMIN')
+ const d=z.object({groupId:z.uuid(),userId:z.uuid()}).strict().parse(input)
+ const grp=await one(q,'select id,created_by from chat_groups where id=$1',[d.groupId])
+ check(grp,'Group chat not found.',404)
+ check(grp.created_by!==d.userId,'The group creator cannot be removed.',400)
+ await q.query('delete from chat_group_members where group_id=$1 and user_id=$2',[d.groupId,d.userId])
+ return {groupId:d.groupId,userId:d.userId}
+}
 export async function searchChatUsers(q:Query,userId:string,rawQuery:string){
  await activeUser(q,userId)
  const term=rawQuery.trim()

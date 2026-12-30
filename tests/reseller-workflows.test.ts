@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {embedded,one,rows} from '../lib/db'
-import {createChatGroup,customerOrder,deliver,dmRoomKey,refundDefective,releaseCustomerOrder,replaceDefective,reportDefective,reserve,saveOrderNotes,saveProduct,searchChatUsers,sendChatMessage,shopOrder,updateResellerStockItem} from '../lib/commerce'
+import {addChatGroupMember,createChatGroup,customerOrder,deliver,dmRoomKey,refundDefective,releaseCustomerOrder,removeChatGroupMember,replaceDefective,reportDefective,reserve,saveOrderNotes,saveProduct,searchChatUsers,sendChatMessage,shopOrder,updateResellerStockItem} from '../lib/commerce'
 
 test('Flow 1-3: Buying Stock (Maya Admin QR) -> Saved Instructions -> 3-stage Customer PO & Delivery Card', async () => {
   const db = await embedded()
@@ -537,4 +537,14 @@ test('Chat supports Group & Private DM and attaches pending order for Admin appr
   assert.ok(grp2.room_key.startsWith('group:'))
   const grpMsg = await db.tx((q) => sendChatMessage(q, customer, { roomType: 'group', roomKey: grp2.room_key, body: 'Thanks for adding me!' }))
   assert.equal(grpMsg.room_key, grp2.room_key)
+
+  // Admin can add & remove members in an existing group chat
+  const extraUser = randomUUID()
+  await db.query("insert into profiles(id,name,email,role) values($1,'Extra Buyer','extra@test.local','CUSTOMER')", [extraUser])
+  await db.tx((q) => addChatGroupMember(q, admin, { groupId: grp2.id, userId: extraUser }))
+  const afterAdd = await rows(db, 'select user_id from chat_group_members where group_id=$1', [grp2.id])
+  assert.ok(afterAdd.some((m) => m.user_id === extraUser))
+  await db.tx((q) => removeChatGroupMember(q, admin, { groupId: grp2.id, userId: extraUser }))
+  const afterRemove = await rows(db, 'select user_id from chat_group_members where group_id=$1', [grp2.id])
+  assert.ok(!afterRemove.some((m) => m.user_id === extraUser))
 })

@@ -86,8 +86,11 @@ export async function snapshot(u:any){
    from defective_reports d join profiles f on f.id=d.reseller_id ${admin?'':'where d.reseller_id=$1'} order by d.created_at desc`,admin?[]:[u.id]),
   admin?[]:rows(db,'select id,product_id,image_path,caption,created_at from reseller_item_gallery where owner_id=$1 order by created_at desc',[u.id]),
   admin
-   ?rows(db,'select id,room_key,name,created_at from chat_groups order by created_at desc')
-   :rows(db,`select g.id,g.room_key,g.name,g.created_at from chat_groups g
+   ?rows(db,`select g.id,g.room_key,g.name,g.created_by,g.created_at,
+     coalesce((select json_agg(json_build_object('id',p.id,'name',p.name,'display_name',coalesce(nullif(p.store_name,''),p.name),'email',p.email,'role',p.role) order by p.name)
+      from chat_group_members gm join profiles p on p.id=gm.user_id where gm.group_id=g.id),'[]'::json) members
+    from chat_groups g order by g.created_at desc`)
+   :rows(db,`select g.id,g.room_key,g.name,g.created_by,g.created_at from chat_groups g
     where exists(select 1 from chat_group_members m where m.group_id=g.id and m.user_id=$1)
        or not exists(select 1 from chat_group_members m where m.group_id=g.id)
     order by g.created_at desc`,[u.id]),

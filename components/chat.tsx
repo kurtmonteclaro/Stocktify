@@ -1,6 +1,6 @@
 'use client'
 import {useEffect,useMemo,useRef,useState} from 'react'
-import {CheckCircle2,ExternalLink,MessageSquare,Paperclip,Plus,Search,Send,ShieldCheck,Users,X} from 'lucide-react'
+import {CheckCircle2,ExternalLink,MessageSquare,Paperclip,Plus,Search,Send,ShieldCheck,Trash2,UserPlus,Users,X} from 'lucide-react'
 import {Button} from './ui/button'
 import {Dialog} from './ui/dialog'
 import {type Ctx,type Row,Field,Status,date,php} from './shared'
@@ -50,6 +50,22 @@ export function ChatWidget(ctx: Ctx) {
   const [selectedMembers, setSelectedMembers] = useState<Row[]>([])
   const [groupError, setGroupError] = useState('')
   const [groupBusy, setGroupBusy] = useState(false)
+
+  // Admin-only manage members of existing group
+  const [managingGroupId, setManagingGroupId] = useState('')
+  const [manageSearch, setManageSearch] = useState('')
+  const [manageResults, setManageResults] = useState<Row[]>([])
+  const [manageSearching, setManageSearching] = useState(false)
+  const [manageBusyId, setManageBusyId] = useState('')
+
+  const activeGroup = useMemo(
+    () => (room.type === 'group' ? groups.find((g) => g.room_key === room.key) || null : null),
+    [room.type, room.key, groups],
+  )
+  const managedGroup = useMemo(
+    () => (managingGroupId ? groups.find((g) => g.id === managingGroupId) || null : null),
+    [managingGroupId, groups],
+  )
 
   const feedRef = useRef<HTMLDivElement | null>(null)
 
@@ -133,6 +149,31 @@ export function ChatWidget(ctx: Ctx) {
       clearTimeout(t)
     }
   }, [memberSearch, creatingGroup])
+
+  useEffect(() => {
+    const q = manageSearch.trim()
+    if (!q || !managingGroupId) {
+      setManageResults([])
+      setManageSearching(false)
+      return
+    }
+    let live = true
+    const t = setTimeout(async () => {
+      setManageSearching(true)
+      try {
+        const res = await act('chatSearch', { query: q })
+        if (live) setManageResults(res.users || [])
+      } catch {
+        if (live) setManageResults([])
+      } finally {
+        if (live) setManageSearching(false)
+      }
+    }, 180)
+    return () => {
+      live = false
+      clearTimeout(t)
+    }
+  }, [manageSearch, managingGroupId])
 
   function startDm(peer: Row) {
     setExtraPeers((prev) => (prev.some((x) => x.id === peer.id) ? prev : [peer, ...prev]))
@@ -339,9 +380,23 @@ export function ChatWidget(ctx: Ctx) {
                       : 'Use the search box to find any user'}
                 </small>
               </div>
-              <button type="button" className="iconbtn ghost" aria-label="Close chat" onClick={() => setOpen(false)}>
-                <X size={16} />
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {isAdmin && activeGroup && (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setManagingGroupId(activeGroup.id)
+                      setManageSearch('')
+                      setManageResults([])
+                    }}
+                  >
+                    <UserPlus size={13} /> Members ({Array.isArray(activeGroup.members) ? activeGroup.members.length : 0})
+                  </Button>
+                )}
+                <button type="button" className="iconbtn ghost" aria-label="Close chat" onClick={() => setOpen(false)}>
+                  <X size={16} />
+                </button>
+              </div>
             </header>
 
             <div className="chat-feed" ref={feedRef}>
@@ -563,6 +618,110 @@ export function ChatWidget(ctx: Ctx) {
               </Button>
             </div>
           </form>
+        </Dialog>
+      )}
+
+      {isAdmin && managedGroup && (
+        <Dialog title={`Manage members · ${managedGroup.name}`} close={() => setManagingGroupId('')}>
+          <div className="field wide" style={{ position: 'relative', marginBottom: 14 }}>
+            <span>Add member</span>
+            <input
+              type="text"
+              value={manageSearch}
+              onChange={(e) => setManageSearch(e.target.value)}
+              placeholder="Search existing users by name or email to add…"
+            />
+            {manageSearch.trim().length > 0 && (
+              <div className="chat-member-results" role="listbox">
+                {manageSearching ? (
+                  <small className="chat-empty-peer">Searching existing users…</small>
+                ) : manageResults.filter((u) => !(managedGroup.members || []).some((m: Row) => m.id === u.id)).length > 0 ? (
+                  manageResults
+                    .filter((u) => !(managedGroup.members || []).some((m: Row) => m.id === u.id))
+                    .map((u) => (
+                      <button
+                        type="button"
+                        key={u.id}
+                        className="chat-search-hit"
+                        disabled={manageBusyId === u.id}
+                        onClick={async () => {
+                          setManageBusyId(u.id)
+                          try {
+                            await act('addChatGroupMember', { groupId: managedGroup.id, userId: u.id }, `${u.display_name || u.name} added to group`)
+                            setManageSearch('')
+                            setManageResults([])
+                          } catch (err: any) {
+                            toast(err.message || 'Could not add member')
+                          } finally {
+                            setManageBusyId('')
+                          }
+                        }}
+                      >
+                        <span>
+                          <b>{u.display_name || u.name}</b>
+                          <small>
+                            {u.email} · {u.role === 'ADMIN' ? 'Admin' : u.role === 'RESELLER' ? 'Reseller' : 'Customer'}
+                          </small>
+                        </span>
+                        <em>+ Add</em>
+                      </button>
+                    ))
+                ) : (
+                  <small className="chat-empty-peer">No matching user to add.</small>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <small style={{ color: 'var(--muted)', fontWeight: 600 }}>
+              Current members ({(managedGroup.members || []).length})
+            </small>
+            {(managedGroup.members || []).map((m: Row) => {
+              const isCreator = m.id === managedGroup.created_by
+              return (
+                <div
+                  key={m.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border)',
+                    background: 'var(--surface-sunken)',
+                  }}
+                >
+                  <div>
+                    <b style={{ fontSize: 13 }}>{m.display_name || m.name}</b>
+                    <small style={{ display: 'block', color: 'var(--muted)' }}>
+                      {m.email} · {m.role === 'ADMIN' ? 'Admin' : m.role === 'RESELLER' ? 'Reseller' : 'Customer'}
+                      {isCreator ? ' · Creator' : ''}
+                    </small>
+                  </div>
+                  {!isCreator && (
+                    <Button
+                      size="sm"
+                      disabled={manageBusyId === m.id}
+                      onClick={async () => {
+                        setManageBusyId(m.id)
+                        try {
+                          await act('removeChatGroupMember', { groupId: managedGroup.id, userId: m.id }, `${m.display_name || m.name} removed`)
+                        } catch (err: any) {
+                          toast(err.message || 'Could not remove member')
+                        } finally {
+                          setManageBusyId('')
+                        }
+                      }}
+                    >
+                      <Trash2 size={12} /> Remove
+                    </Button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
         </Dialog>
       )}
     </>

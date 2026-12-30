@@ -21,12 +21,18 @@ function statusLabel(o: Row) {
 
 function formatDeliveryCopy(card: Row) {
   const codeText = Array.isArray(card.codes) ? card.codes.join('\n') : String(card.codes || '—')
-  return [
+  const parts = [
+    `Item: ${card.product_name || '—'}`,
     `Code: ${codeText}`,
     `Instructions: ${card.instructions || '—'}`,
-    `Custom Message: ${card.notes || '—'}`,
-    `Link for Vouch: ${card.vouch_url || '—'}`,
-  ].join('\n\n')
+  ]
+  if (card.notes && String(card.notes).trim()) {
+    parts.push(String(card.notes).trim())
+  }
+  if (card.vouch_url && String(card.vouch_url).trim()) {
+    parts.push(`Link for Vouch: ${String(card.vouch_url).trim()}`)
+  }
+  return parts.join('\n\n')
 }
 
 function DeliveryCard({ card, toast }: { card: Row; toast: (m: string) => void }) {
@@ -43,6 +49,10 @@ function DeliveryCard({ card, toast }: { card: Row; toast: (m: string) => void }
         <Status value={card.status || 'Delivering'} />
       </div>
       <div className="deliveryrow">
+        <span className="deliverylabel">Item:</span>
+        <div className="deliveryval">{card.product_name || '—'}</div>
+      </div>
+      <div className="deliveryrow">
         <span className="deliverylabel">Code:</span>
         <pre className="deliverycode">{codes.length ? codes.join('\n') : '—'}</pre>
       </div>
@@ -50,10 +60,11 @@ function DeliveryCard({ card, toast }: { card: Row; toast: (m: string) => void }
         <span className="deliverylabel">Instructions:</span>
         <div className="deliveryval">{card.instructions || '—'}</div>
       </div>
-      <div className="deliveryrow">
-        <span className="deliverylabel">Custom Message:</span>
-        <div className="deliveryval">{card.notes || '—'}</div>
-      </div>
+      {card.notes && String(card.notes).trim() && (
+        <div className="deliveryrow">
+          <div className="deliveryval">{card.notes}</div>
+        </div>
+      )}
       <div className="deliveryrow">
         <span className="deliverylabel">Link for Vouch:</span>
         <div className="deliveryval">

@@ -869,7 +869,7 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
   const [activeOrderId, setActiveOrderId] = useState('')
   const [deliveryCard, setDeliveryCard] = useState<Row | null>(null)
   const [paidRef, setPaidRef] = useState('')
-  const [poModalOpen, setPoModalOpen] = useState(() => !isAdmin && Boolean(ctx.selected))
+  const [poModalOpen, setPoModalOpen] = useState(() => Boolean(ctx.selected))
   const [showExtras, setShowExtras] = useState(false)
   const [galleryTarget, setGalleryTarget] = useState<{ id: string; name: string } | null>(null)
 
@@ -931,15 +931,18 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
     setPoModalOpen(true)
   }
 
-  if (!isAdmin) {
-    return (
+  return (
       <>
         <SectionTitle
           title="Purchase order"
-          subtitle="Pick an item to launch a focused checkout pop-up, copy negotiation gallery images, or manage up to 10 saved payment QRs."
+          subtitle={
+            isAdmin
+              ? 'Pick an available item to launch a focused checkout pop-up with blurred background, confirm PAID, and release the delivery card.'
+              : 'Pick an item to launch a focused checkout pop-up, copy negotiation gallery images, or manage up to 10 saved payment QRs.'
+          }
         >
           <Button onClick={() => go('Settings')}>
-            <QrCode size={15} /> My QRs ({qrChannels.length}/10)
+            <QrCode size={15} /> {isAdmin ? `Admin QRs (${qrChannels.length})` : `My QRs (${qrChannels.length}/10)`}
           </Button>
           <Button variant="default" disabled={!products.length} onClick={() => openResellerPO()}>
             <Plus size={15} /> New Purchase Order
@@ -952,14 +955,18 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
               <h2>
                 <ShoppingCart /> Items ready to sell
               </h2>
-              <p>Click Create PO for a focused blurred-background checkout, or open Gallery to copy reference images during negotiation</p>
+              <p>
+                {isAdmin
+                  ? 'Click Create PO for a focused blurred-background customer checkout'
+                  : 'Click Create PO for a focused blurred-background checkout, or open Gallery to copy reference images during negotiation'}
+              </p>
             </div>
             <span className="countpill">{products.length}</span>
           </div>
           {products.length > 0 ? (
             <div className="cataloggrid">
               {products.map((item) => {
-                const sellCents = sellPriceMap.has(item.id) ? sellPriceMap.get(item.id)! : Number(item.price)
+                const sellCents = !isAdmin && sellPriceMap.has(item.id) ? sellPriceMap.get(item.id)! : Number(item.price)
                 const gCount = (d.gallery || []).filter((img) => img.product_id === item.id).length
                 return (
                   <div className="catalogcard" key={item.id}>
@@ -973,7 +980,7 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                       </span>
                     </div>
                     <div className="kv" style={{ marginTop: 8 }}>
-                      <span>Default sell</span>
+                      <span>{isAdmin ? 'Sell price' : 'Default sell'}</span>
                       <b className="amount">{php(sellCents, true)}</b>
                     </div>
                     <div className="kv">
@@ -984,16 +991,18 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                       <Button size="sm" variant="default" onClick={() => openResellerPO(item.id)}>
                         <Plus size={13} /> Create PO
                       </Button>
-                      <Button size="sm" onClick={() => setGalleryTarget({ id: item.id, name: item.name })}>
-                        <ImageIcon size={13} /> Gallery{gCount > 0 ? ` (${gCount})` : ''}
-                      </Button>
+                      {!isAdmin && (
+                        <Button size="sm" onClick={() => setGalleryTarget({ id: item.id, name: item.name })}>
+                          <ImageIcon size={13} /> Gallery{gCount > 0 ? ` (${gCount})` : ''}
+                        </Button>
+                      )}
                     </div>
                   </div>
                 )
               })}
             </div>
           ) : (
-            <Empty>No available stock in your inventory yet. Buy stock from Admin first.</Empty>
+            <Empty>{isAdmin ? 'No available stock in inventory yet. Add stock first.' : 'No available stock in your inventory yet. Buy stock from Admin first.'}</Empty>
           )}
         </section>
 
@@ -1230,7 +1239,7 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                         </optgroup>
                       ))}
                     </select>
-                    {p && (
+                    {!isAdmin && p && (
                       <Button
                         type="button"
                         size="sm"
@@ -1255,13 +1264,13 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
 
                 <div className="field wide">
                   <span className="fieldlabel-row">
-                    <span>Payment method ({qrChannels.length}/10 saved QRs)</span>
+                    <span>{isAdmin ? `Payment method (${qrChannels.length} Admin QRs)` : `Payment method (${qrChannels.length}/10 saved QRs)`}</span>
                     <button type="button" className="locktoggle" onClick={() => { setPoModalOpen(false); go('Settings') }}>
                       <Settings2 size={11} /> Manage QRs
                     </button>
                   </span>
                   <div className="po-qr-grid">
-                    {qrChannels.slice(0, 10).map((ch, idx) => (
+                    {qrChannels.slice(0, isAdmin ? 20 : 10).map((ch, idx) => (
                       <button
                         type="button"
                         key={ch.id}
@@ -1347,337 +1356,6 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
         {galleryTarget && <ItemGalleryDialog product={galleryTarget} d={d} act={act} toast={toast} close={() => setGalleryTarget(null)} />}
       </>
     )
-  }
-
-  return (
-    <>
-      <SectionTitle
-        title="Customer purchase order"
-        subtitle="Create a customer order with your labeled payment QR, confirm payment, and release a copy-ready delivery card."
-      >
-        {stage > 1 && (
-          <Button
-            onClick={() => {
-              setActiveOrderId('')
-              setDeliveryCard(null)
-              setPaidRef('')
-              setRequest(crypto.randomUUID())
-            }}
-          >
-            New Customer PO
-          </Button>
-        )}
-      </SectionTitle>
-
-      <div className="stepper" aria-label="Customer PO stages" style={{ marginBottom: 18 }}>
-        <span className={stage > 1 ? 'done' : 'active'}>
-          <b>1</b> Create Order &amp; Payment QR
-        </span>
-        <span className={stage > 2 ? 'done' : stage === 2 ? 'active' : ''}>
-          <b>2</b> Waiting for Payment → PAID
-        </span>
-        <span className={stage === 3 ? 'active' : ''}>
-          <b>3</b> Released Delivery Card
-        </span>
-      </div>
-
-      {stage === 3 && deliveryCard && (
-        <section className="panel formpanel" style={{ maxWidth: 720 }}>
-          <DeliveryCard card={deliveryCard} toast={toast} />
-          <div className="actionbar">
-            {deliveryCard.status === 'Delivering' && (
-              <Run
-                run={async () => {
-                  await act('customerStatus', { id: deliveryCard.id, status: 'Completed', reference: '' }, 'Order marked completed')
-                  setDeliveryCard({ ...deliveryCard, status: 'Completed' })
-                }}
-              >
-                Mark Completed
-              </Run>
-            )}
-            <Button
-              onClick={() => {
-                setActiveOrderId('')
-                setDeliveryCard(null)
-                setPaidRef('')
-                setRequest(crypto.randomUUID())
-              }}
-            >
-              Create another order
-            </Button>
-          </div>
-        </section>
-      )}
-
-      {stage === 2 && activeOrder && (
-        <div className="commercegrid">
-          <section className="panel formpanel">
-            <div className="receiptbrand" style={{ marginBottom: 14 }}>
-              <div>
-                <small>Stage 2 · Order Tracking &amp; Payment Confirmation</small>
-                <h2 style={{ marginTop: 4 }}>
-                  {activeOrder.order_number ? `Order #${activeOrder.order_number}` : activeOrder.id}
-                </h2>
-              </div>
-              <Status value={activeOrder.status} />
-            </div>
-            <div className="kv">
-              <span>Customer</span>
-              <b>{activeOrder.buyer}</b>
-            </div>
-            <div className="kv">
-              <span>Item</span>
-              <b>
-                {activeOrder.qty} × {activeOrder.product_name}
-              </b>
-            </div>
-            <div className="kv">
-              <span>Payment Method</span>
-              <b>{activeOrder.method}</b>
-            </div>
-            <div className="kv">
-              <span>Total</span>
-              <b>{php(Number(activeOrder.total) + Number(activeOrder.discount || 0), true)}</b>
-            </div>
-            <div className="kv">
-              <span>- Discount</span>
-              <b>-{php(Number(activeOrder.discount || 0), true)}</b>
-            </div>
-            <div className="kv total">
-              <span>Net Total</span>
-              <b>{php(orderNetTotal(activeOrder), true)}</b>
-            </div>
-            <div className="kv">
-              <span>Total Cost</span>
-              <b>{php(activeOrder.cost, true)}</b>
-            </div>
-            <div className="kv">
-              <span>Profit</span>
-              <b className={orderProfit(activeOrder) >= 0 ? 'positive' : 'negative'}>
-                {php(orderProfit(activeOrder), true)}
-              </b>
-            </div>
-
-            <div style={{ marginTop: 18 }}>
-              <Field label="Payment reference (optional)">
-                <input
-                  value={paidRef}
-                  onChange={(e) => setPaidRef(e.target.value)}
-                  placeholder="Enter customer payment reference"
-                />
-              </Field>
-            </div>
-            <div className="actionbar">
-              <Run
-                primary
-                run={async () => {
-                  const card = await act(
-                    'releaseCustomerOrder',
-                    { id: activeOrder.id, reference: paidRef },
-                    'Order marked PAID · Code released for delivery',
-                  )
-                  setDeliveryCard(card)
-                }}
-              >
-                <CheckCircle2 size={15} /> PAID — Click to release code/product
-              </Run>
-              <Run
-                run={async () => {
-                  await act('customerStatus', { id: activeOrder.id, status: 'Cancelled', reference: '' }, 'Order cancelled')
-                  setActiveOrderId('')
-                }}
-              >
-                Cancel order
-              </Run>
-            </div>
-          </section>
-
-          <section className="panel formpanel summarycard">
-            <h2>
-              <CreditCard /> Customer Payment QR
-            </h2>
-            {qrUrl ? (
-              <div className="qrbox">
-                <small>{methodLabel}</small>
-                <img className="paymentqr" src={qrUrl} alt="Reseller payment QR" />
-                {selectedChannel && (
-                  <p>{[selectedChannel.account_name, selectedChannel.account_number].filter(Boolean).join(' · ')}</p>
-                )}
-                <a className="btn outline" href={qrUrl} download={`order-${activeOrder.order_number || activeOrder.id}-qr.png`}>
-                  <Download size={14} /> Download QR
-                </a>
-              </div>
-            ) : (
-              <p className="notice">Share your payment details with {activeOrder.buyer}, then click PAID to release the code and delivery card.</p>
-            )}
-          </section>
-        </div>
-      )}
-
-      {stage === 1 && (
-        <div className="commercegrid">
-          <section className="panel formpanel">
-            <h2>
-              <FileText /> Stage 1 · Create order &amp; select payment QR
-            </h2>
-            <Form
-              label="Checkout · Create Order"
-              run={async (f) => {
-                if (!p) throw Error('Select an available item from your inventory.')
-                const result = await act(
-                  'customer',
-                  {
-                    request,
-                    product: p.id,
-                    qty,
-                    price: unitCents,
-                    discount: discountCents,
-                    buyer: val(f, 'buyer'),
-                    method: methodLabel,
-                    instructions,
-                    notes: val(f, 'notes'),
-                    vouchUrl,
-                    qrChannelId: selectedChannel?.id || null,
-                    stageFlow: true,
-                  },
-                  'Order created · Waiting for Payment',
-                )
-                setActiveOrderId(result.id)
-                setRequest(crypto.randomUUID())
-              }}
-            >
-              <Field label="Customer name" wide>
-                <input name="buyer" required maxLength={120} placeholder="Buyer name or handle" />
-              </Field>
-              <Field label="Select item (Game → Category → Sub-type)" wide>
-                <select
-                  required
-                  value={p?.id || ''}
-                  onChange={(e) => {
-                    setId(e.target.value)
-                    setQty(1)
-                  }}
-                >
-                  {!products.length && <option value="">No available stock in your inventory</option>}
-                  {groupedByHierarchy.map(([groupLabel, items]) => (
-                    <optgroup key={groupLabel} label={groupLabel}>
-                      {items.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name} ({item.count} available)
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-              </Field>
-              <Field label={'Quantity · ' + max + ' available'}>
-                <input type="number" min={1} max={max || 1} value={qty || ''} required onChange={(e) => setQty(Number(e.target.value))} />
-              </Field>
-              <Field label="Unit selling price (₱)">
-                <input type="number" min="0" step=".01" required value={price} onChange={(e) => setPrice(e.target.value)} />
-              </Field>
-              <Field label="Manual discount (₱ · optional)">
-                <input type="number" min="0" step=".01" value={discount} onChange={(e) => setDiscount(e.target.value)} />
-              </Field>
-              <Field label="Select payment method (Your saved QRs)">
-                <select value={selectedChannelId} onChange={(e) => setSelectedChannelId(e.target.value)}>
-                  {qrChannels.map((ch, idx) => (
-                    <option key={ch.id} value={ch.id}>
-                      QR {ch.slot || idx + 1} · {ch.label}
-                    </option>
-                  ))}
-                  <option value="cash">Cash / Direct</option>
-                </select>
-              </Field>
-              <Field label="Instructions (auto-populated from saved item instructions)" wide>
-                <textarea rows={2} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="Auto-filled when saved in My Inventory" />
-              </Field>
-              <Field label="Custom Message (optional)" wide>
-                <textarea name="notes" rows={2} placeholder="Thank you note or delivery remark for the buyer" />
-              </Field>
-              <Field label="Link for Vouch (optional)" wide>
-                <input type="url" value={vouchUrl} onChange={(e) => setVouchUrl(e.target.value)} placeholder="https://..." />
-              </Field>
-            </Form>
-          </section>
-
-          <section className="panel formpanel summarycard">
-            <h2>
-              <CreditCard /> Order summary
-            </h2>
-            <div className="kv">
-              <span>Item</span>
-              <b>{p?.name || '—'}</b>
-            </div>
-            <div className="kv">
-              <span>Quantity</span>
-              <b>{qty}</b>
-            </div>
-            <div className="kv">
-              <span>Total</span>
-              <b>{php(subtotal, true)}</b>
-            </div>
-            <div className="kv">
-              <span>- Discount</span>
-              <b>-{php(discountCents, true)}</b>
-            </div>
-            <div className="kv total">
-              <span>Net Total</span>
-              <b>{php(netTotal, true)}</b>
-            </div>
-            <div className="kv">
-              <span>Total Cost</span>
-              <b>{php(totalCost, true)}</b>
-            </div>
-            <div className="kv">
-              <span>Profit</span>
-              <b className={profit >= 0 ? 'positive' : 'negative'}>{php(profit, true)}</b>
-            </div>
-
-            {selectedChannel ? (
-              qrUrl ? (
-                <div className="qrbox">
-                  <small>
-                    QR {selectedChannel.slot} · {selectedChannel.label}
-                  </small>
-                  <img className="paymentqr" alt={selectedChannel.label + ' QR'} src={qrUrl} />
-                  <p>{[selectedChannel.account_name, selectedChannel.account_number].filter(Boolean).join(' · ')}</p>
-                  <div className="actionbar" style={{ justifyContent: 'center' }}>
-                    <a className="btn outline" href={qrUrl} download={`qr-${selectedChannel.slot}-${selectedChannel.label}.png`}>
-                      <Download size={14} /> Download QR
-                    </a>
-                    <Button onClick={() => setQrDialog(qrUrl)}>
-                      <ScanLine size={14} /> Enlarge
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <div className="notice">
-                  <p>No QR image uploaded for {selectedChannel.label} yet.</p>
-                  <Button size="sm" onClick={() => go('Settings')}>
-                    <Settings2 size={13} /> Upload QR in Settings
-                  </Button>
-                </div>
-              )
-            ) : (
-              <div className="notice">
-                <p>Save labeled QR codes (QR 1, QR 2, QR 3) in Settings to display them here.</p>
-                <Button size="sm" onClick={() => go('Settings')}>
-                  <Settings2 size={13} /> Manage my QRs
-                </Button>
-              </div>
-            )}
-          </section>
-        </div>
-      )}
-
-      {qrDialog && (
-        <Dialog title="Your customer payment QR" close={() => setQrDialog('')}>
-          <img className="paymentqr" alt="Reseller payment QR" src={qrDialog} />
-        </Dialog>
-      )}
-    </>
-  )
 }
 
 export function Checkout(ctx: Ctx & { customer: boolean; selected?: string }) {

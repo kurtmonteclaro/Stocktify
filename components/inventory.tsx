@@ -16,7 +16,7 @@ const PRESET_SUBTYPES=['Twitch Drop','Key','Divines','Full Pack','Standard']
 
 export function Restock(ctx:Ctx&{selected?:string}){
  const {d,go,act}=ctx
- const [sel,set]=useState(ctx.selected||''),[search,S]=useState(''),[resetKey,R]=useState(0)
+ const [sel,set]=useState(ctx.selected||''),[search,S]=useState(''),[resetKey,R]=useState(0),[addOpen,setAddOpen]=useState(()=>Boolean(ctx.selected))
  const activeProducts=d.products.filter(r=>!r.archived)
  const p=activeProducts.find(r=>r.id===sel)
  const totalAvailable=activeProducts.reduce((n,r)=>n+Number(r.available||0),0)
@@ -24,8 +24,10 @@ export function Restock(ctx:Ctx&{selected?:string}){
  const totalCapital=activeProducts.reduce((n,r)=>n+Number(r.capital||0),0)
  const lowStock=activeProducts.filter(r=>r.available<=r.threshold)
  const overviewList=activeProducts.filter(r=>[r.name,r.game,r.category,r.subtype].join(' ').toLowerCase().includes(search.toLowerCase())).sort((a,b)=>(a.available<=a.threshold?0:1)-(b.available<=b.threshold?0:1)||a.available-b.available)
+ const openAddModal=(productId='')=>{set(productId);R(k=>k+1);setAddOpen(true)}
  return <>
-  <SectionTitle title="Add stock" subtitle="Paste alphanumeric game keys (XXXX-XXXX-XXXX-XXXX) or raw Twitch Drop accounts (auto-formatted to USER : PASS) linked to Game → Category → Subtype.">
+  <SectionTitle title="Add stock" subtitle="Monitor live inventory levels and launch the focused Add Stock pop-up to paste alphanumeric keys or Twitch Drop accounts.">
+   <Button variant="default" onClick={()=>openAddModal('')}><PackagePlus size={15}/>Add stock</Button>
    <Button onClick={()=>go('Inventory')}><Boxes size={15}/>Manage inventory</Button>
    <Button onClick={()=>go('Orders')}>Review orders <ArrowRight size={14}/></Button>
   </SectionTitle>
@@ -36,52 +38,55 @@ export function Restock(ctx:Ctx&{selected?:string}){
    <Metric label="Low-stock alerts" value={String(lowStock.length)} foot="At or below threshold" icon={TriangleAlert} color="var(--bad)" index={2} values={[]}/>
    <Metric label="Stock capital" value={php(totalCapital)} foot="Invested in unsold units" icon={Layers3} color="var(--good)" index={3} values={[]}/>
   </div>
-  <div className="restockgrid">
-   <section className="panel formpanel">
-    <h2><PackagePlus/>Add stock</h2>
-    <Field label="Existing product (optional — or configure Game → Category → Subtype below)">
-     <select value={sel} onChange={e=>set(e.target.value)}>
-      <option value="">Create new / match by Game → Category → Subtype</option>
-      {activeProducts.map(r=><option key={r.id} value={r.id}>{r.name} · {r.game} → {r.category} → {r.subtype} ({r.available} avail)</option>)}
-     </select>
-    </Field>
-    {p&&<div className="notice" style={{marginBottom:16}}>
-     <b>{p.name}</b> · <span className="tabular">{p.available}</span> available, <span className="tabular">{p.reserved}</span> reserved · Limits: <span className="tabular">{p.min_units||1}–{p.max_units||5000}</span> units
-    </div>}
-    <AddStockForm key={sel+'-'+resetKey} p={p} d={d} submit={async input=>{const res=await act('product',input,'Stock added to inventory');if(res?.id)set(res.id);R(k=>k+1)}}/>
-   </section>
-   <section className="panel">
-    <div className="panelheader">
-     <div><h2><Package/>Stock overview</h2><p>Grouped by Game · Click any item to restock with its locked base cost</p></div>
-     {lowStock.length>0&&<span className="countpill">{lowStock.length}</span>}
+  <section className="panel">
+   <div className="panelheader">
+    <div><h2><Package/>Stock overview</h2><p>Grouped by Game · Click any item to restock with its locked base cost in a focused pop-up</p></div>
+    <div className="actions">
+     {lowStock.length>0&&<span className="countpill">{lowStock.length} low</span>}
+     <Button size="sm" variant="default" onClick={()=>openAddModal('')}><Plus size={13}/>New product / restock</Button>
     </div>
-    <div className="toolbar"><SearchBox value={search} set={S} placeholder="Filter stock overview…"/></div>
-    <CollapsibleGameGroups
-     items={overviewList}
-     getGame={r=>r.game}
-     getAvailable={r=>Number(r.available||0)}
-     getSubtypeKey={r=>`${r.category}::${r.subtype}`}
-     emptyText="No active products yet. Add stock on the left."
-     renderBody={group=><div className="tablewrap">
-      <table>
-       <thead><tr><th>Category → Sub-type</th><th>Available</th><th>Cost</th><th>Sell price</th><th>Status</th></tr></thead>
-       <tbody>
-        {group.items.map(r=>{
-         const isLow=r.available<=r.threshold,isSelected=r.id===sel
-         return <tr key={r.id} className={isSelected?'selectedrow':''} onClick={()=>set(r.id)}>
-          <td><button type="button" className="productcell" onClick={()=>set(r.id)}><ProductIcon name={r.name}/><span><b>{r.name}</b><small>{r.category} → {r.subtype}</small></span></button></td>
-          <td className="amount">{r.available}</td>
-          <td>{php(r.cost)}</td>
-          <td>{php(r.price)}</td>
-          <td><Status value={r.available===0?'Out of stock':isLow?'Low stock':'In Stock'}/></td>
-         </tr>
-        })}
-       </tbody>
-      </table>
-     </div>}
-    />
-   </section>
-  </div>
+   </div>
+   <div className="toolbar"><SearchBox value={search} set={S} placeholder="Filter stock overview…"/></div>
+   <CollapsibleGameGroups
+    items={overviewList}
+    getGame={r=>r.game}
+    getAvailable={r=>Number(r.available||0)}
+    getSubtypeKey={r=>`${r.category}::${r.subtype}`}
+    emptyText="No active products yet. Click Add stock above to add your first batch."
+    renderBody={group=><div className="tablewrap">
+     <table>
+      <thead><tr><th>Category → Sub-type</th><th>Available</th><th>Cost</th><th>Sell price</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody>
+       {group.items.map(r=>{
+        const isLow=r.available<=r.threshold,isSelected=r.id===sel
+        return <tr key={r.id} className={isSelected?'selectedrow':''} onClick={()=>openAddModal(r.id)}>
+         <td><button type="button" className="productcell" onClick={()=>openAddModal(r.id)}><ProductIcon name={r.name}/><span><b>{r.name}</b><small>{r.category} → {r.subtype}</small></span></button></td>
+         <td className="amount">{r.available}</td>
+         <td>{php(r.cost)}</td>
+         <td>{php(r.price)}</td>
+         <td><Status value={r.available===0?'Out of stock':isLow?'Low stock':'In Stock'}/></td>
+         <td onClick={e=>e.stopPropagation()}><Button size="sm" variant="default" onClick={()=>openAddModal(r.id)}><Plus size={12}/>Restock</Button></td>
+        </tr>
+       })}
+      </tbody>
+     </table>
+    </div>}
+   />
+  </section>
+  {addOpen&&<Dialog wide title={p?`Restock · ${p.name}`:'Add stock to inventory'} close={()=>setAddOpen(false)}>
+   <Field label="Existing product (optional — or configure Game → Category → Subtype below)">
+    <select value={sel} onChange={e=>set(e.target.value)}>
+     <option value="">Create new / match by Game → Category → Subtype</option>
+     {activeProducts.map(r=><option key={r.id} value={r.id}>{r.name} · {r.game} → {r.category} → {r.subtype} ({r.available} avail)</option>)}
+    </select>
+   </Field>
+   {p&&<div className="notice" style={{margin:'12px 0 14px'}}>
+    <b>{p.name}</b> · <span className="tabular">{p.available}</span> available, <span className="tabular">{p.reserved}</span> reserved · Limits: <span className="tabular">{p.min_units||1}–{p.max_units||5000}</span> units
+   </div>}
+   <div style={{marginTop:12}}>
+    <AddStockForm key={sel+'-'+resetKey} p={p} d={d} submit={async input=>{const res=await act('product',input,'Stock added to inventory');if(res?.id)set(res.id);R(k=>k+1);setAddOpen(false)}}/>
+   </div>
+  </Dialog>}
  </>
 }
 

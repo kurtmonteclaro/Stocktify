@@ -3488,3 +3488,131 @@ html.dark .stepper > span.done b {
     grid-template-columns: 125px 1fr;
   }
 }
+
+.chat-search-wrap {
+  position: relative;
+  padding: 8px 8px 4px;
+}
+
+.chat-search-input {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.chat-search-input input {
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  font-size: 12px;
+  width: 100%;
+  min-width: 0;
+  color: var(--text-primary);
+  outline: none;
+}
+
+.chat-search-popup,
+.chat-member-results {
+  margin-top: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-modal);
+  max-height: 180px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-search-popup {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  z-index: 15;
+}
+
+.chat-search-hit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 9px;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-search-hit:last-child {
+  border-bottom: 0;
+}
+
+.chat-search-hit:hover {
+  background: var(--surface-hover);
+}
+
+.chat-search-hit span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.chat-search-hit b {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-search-hit small {
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-search-hit em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.chat-rail-cap-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px 2px 14px;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.chat-new-group-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: 10.5px;
+  padding: 2px 6px;
+  cursor: pointer;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.chat-new-group-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}

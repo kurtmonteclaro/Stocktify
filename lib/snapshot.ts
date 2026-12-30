@@ -6,7 +6,7 @@ export async function snapshot(u:any){
  await db.tx(expire)
 
  if(customer){
-  const [shopListings,orders,notifications]=await Promise.all([
+  const [shopListings,orders,notifications,chatGroups,chatPeers,chatMessages]=await Promise.all([
    rows(db,`select r.owner_id reseller_id, coalesce(nullif(f.store_name,''),f.name) reseller_name, f.payment_qr_url,
     p.id product_id, p.name product_name, p.description, g.name game, c.name category,
     coalesce(ri.sell_price, min(r.price))::int price, count(r.item_id)::int available,
@@ -38,11 +38,33 @@ export async function snapshot(u:any){
     left join payment_settings ps on ps.owner_id=o.owner_id
     where o.customer_id=$1 order by o.created_at desc`,[u.id]),
    rows(db,'select * from notifications where owner_id=$1 order by created_at desc',[u.id]),
+   rows(db,`select g.id,g.room_key,g.name,g.created_at from chat_groups g
+    where exists(select 1 from chat_group_members m where m.group_id=g.id and m.user_id=$1)
+       or not exists(select 1 from chat_group_members m where m.group_id=g.id)
+    order by g.created_at desc`,[u.id]),
+   rows(db,`select distinct p.id,p.name,p.role,coalesce(nullif(p.store_name,''),p.name) display_name
+    from chat_messages m
+    join profiles p on p.id=case when m.sender_id=$1 then m.recipient_id else m.sender_id end
+    where m.room_type='dm' and (m.sender_id=$1 or m.recipient_id=$1) and not p.suspended
+    order by display_name`,[u.id]),
+   rows(db,`select * from (
+    select m.id,m.room_key,m.room_type,m.sender_id,m.recipient_id,m.body,m.order_id,m.created_at,
+     s.name sender_name,s.role sender_role
+    from chat_messages m
+    join profiles s on s.id=m.sender_id
+    where (m.room_type='dm' and (m.sender_id=$1 or m.recipient_id=$1))
+       or (m.room_type='group' and exists(
+         select 1 from chat_groups g where g.room_key=m.room_key
+         and (exists(select 1 from chat_group_members gm where gm.group_id=g.id and gm.user_id=$1)
+              or not exists(select 1 from chat_group_members gm where gm.group_id=g.id))
+       ))
+    order by m.created_at desc limit 200
+   ) sub order by created_at asc`,[u.id]),
   ])
-  return JSON.parse(JSON.stringify({user:u,paymongoEnabled:false,products:[],shopListings,orders,resellers:[],stock:[],notifications,settings:{},merchant:{},sheet:null,pricing:[],merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
+  return JSON.parse(JSON.stringify({user:u,paymongoEnabled:false,products:[],shopListings,orders,resellers:[],stock:[],notifications,settings:{},merchant:{},sheet:null,pricing:[],chatGroups,chatPeers,chatMessages,merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
  }
 
- const [products,orders,customers,resellers,stock,notifications,settings,merchant,sheet,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatPeers,chatMessages,messagePresets]=await Promise.all([
+ const [products,orders,customers,resellers,stock,notifications,settings,merchant,sheet,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatGroups,chatPeers,chatMessages,messagePresets]=await Promise.all([
   rows(db,`select p.id,p.name,p.description,p.archived,p.threshold,p.min_units,p.max_units,g.name game,c.name category,s.name subtype,coalesce(r.price,p.price) price,${admin?'p.cost,':''}
    count(i.id) filter(where state='Available')::int available,${admin?"count(i.id) filter(where state='Reserved')::int reserved,count(i.id) filter(where state='Sold')::int sold,coalesce(sum(i.cost) filter(where state<>'Sold'),0)::float8 capital,":''}p.created_at
    from products p join games g on g.id=p.game_id join categories c on c.id=p.category_id join subtypes s on s.id=p.subtype_id left join reseller_pricing r on r.product_id=p.id and r.owner_id=$1 left join inventory_items i on i.product_id=p.id
@@ -63,7 +85,17 @@ export async function snapshot(u:any){
    (select count(*)::int from inventory_items i where i.product_id=d.product_id and i.state='Available') admin_available
    from defective_reports d join profiles f on f.id=d.reseller_id ${admin?'':'where d.reseller_id=$1'} order by d.created_at desc`,admin?[]:[u.id]),
   admin?[]:rows(db,'select id,product_id,image_path,caption,created_at from reseller_item_gallery where owner_id=$1 order by created_at desc',[u.id]),
-  rows(db,"select id,name,role,coalesce(nullif(store_name,''),name) display_name from profiles where role in ('ADMIN','RESELLER') and not suspended and id<>$1 order by case when role='ADMIN' then 0 else 1 end, name",[u.id]),
+  admin
+   ?rows(db,'select id,room_key,name,created_at from chat_groups order by created_at desc')
+   :rows(db,`select g.id,g.room_key,g.name,g.created_at from chat_groups g
+    where exists(select 1 from chat_group_members m where m.group_id=g.id and m.user_id=$1)
+       or not exists(select 1 from chat_group_members m where m.group_id=g.id)
+    order by g.created_at desc`,[u.id]),
+  rows(db,`select distinct p.id,p.name,p.role,coalesce(nullif(p.store_name,''),p.name) display_name
+   from chat_messages m
+   join profiles p on p.id=case when m.sender_id=$1 then m.recipient_id else m.sender_id end
+   where m.room_type='dm' and (m.sender_id=$1 or m.recipient_id=$1) and not p.suspended
+   order by display_name`,[u.id]),
   rows(db,`select * from (
    select m.id,m.room_key,m.room_type,m.sender_id,m.recipient_id,m.body,m.order_id,m.created_at,
     s.name sender_name,s.role sender_role,
@@ -75,10 +107,18 @@ export async function snapshot(u:any){
    left join purchase_orders po on po.id=m.order_id
    left join purchase_order_items poi on poi.order_id=po.id
    left join payments pay on pay.order_id=po.id
-   where m.room_type='group' or m.sender_id=$1 or m.recipient_id=$1
+   where (m.room_type='dm' and (m.sender_id=$1 or m.recipient_id=$1))
+      or (m.room_type='group' and (
+        m.room_key='group:general'
+        or $2
+        or exists(select 1 from chat_groups g where g.room_key=m.room_key and (
+          exists(select 1 from chat_group_members gm where gm.group_id=g.id and gm.user_id=$1)
+          or not exists(select 1 from chat_group_members gm where gm.group_id=g.id)
+        ))
+      ))
    order by m.created_at desc limit 200
-  ) sub order by created_at asc`,[u.id]),
+  ) sub order by created_at asc`,[u.id,admin]),
   rows(db,'select id,label,body,created_at from reseller_message_presets where owner_id=$1 order by created_at desc',[u.id])
  ])
- return JSON.parse(JSON.stringify({user:u,paymongoEnabled:Boolean(process.env.PAYMONGO_SECRET_KEY),products,shopListings:[],orders:[...orders,...customers].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)),resellers,stock,notifications,settings:settings||{},merchant:merchant||{},sheet:sheet||null,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatPeers,chatMessages,messagePresets,merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
+ return JSON.parse(JSON.stringify({user:u,paymongoEnabled:Boolean(process.env.PAYMONGO_SECRET_KEY),products,shopListings:[],orders:[...orders,...customers].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)),resellers,stock,notifications,settings:settings||{},merchant:merchant||{},sheet:sheet||null,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatGroups,chatPeers,chatMessages,messagePresets,merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
 }

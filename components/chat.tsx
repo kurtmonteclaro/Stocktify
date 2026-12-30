@@ -1,8 +1,9 @@
 'use client'
 import {useEffect,useMemo,useRef,useState} from 'react'
-import {CheckCircle2,ExternalLink,MessageSquare,Paperclip,Send,ShieldCheck,Users,X} from 'lucide-react'
+import {CheckCircle2,ExternalLink,MessageSquare,Paperclip,Plus,Search,Send,ShieldCheck,Users,X} from 'lucide-react'
 import {Button} from './ui/button'
-import {type Ctx,type Row,Status,date,php} from './shared'
+import {Dialog} from './ui/dialog'
+import {type Ctx,type Row,Field,Status,date,php} from './shared'
 
 function dmRoomKey(a: string, b: string) {
   return 'dm:' + [a, b].sort().join(':')
@@ -12,22 +13,51 @@ export function ChatWidget(ctx: Ctx) {
   const { d, act, openOrder, toast } = ctx
   const isAdmin = d.user.role === 'ADMIN'
   const isReseller = d.user.role === 'RESELLER'
-  if (!isAdmin && !isReseller) return null
+  const isCustomer = d.user.role === 'CUSTOMER'
 
-  const peers = d.chatPeers || []
+  const groups = d.chatGroups || []
+  const savedPeers = d.chatPeers || []
   const allMessages = d.chatMessages || []
 
   const [open, setOpen] = useState(false)
-  const [room, setRoom] = useState<{ type: 'group' | 'dm'; key: string; peer?: Row }>({
-    type: 'group',
-    key: 'group:general',
+  const [extraPeers, setExtraPeers] = useState<Row[]>([])
+  const [room, setRoom] = useState<{ type: 'group' | 'dm'; key: string; title: string; peer?: Row }>(() => {
+    if (!isCustomer) {
+      return { type: 'group', key: 'group:general', title: 'General group' }
+    }
+    if (groups.length > 0) {
+      return { type: 'group', key: groups[0].room_key, title: groups[0].name }
+    }
+    return { type: 'dm', key: '', title: 'Select or search a user' }
   })
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [approvingId, setApprovingId] = useState('')
   const [seenCount, setSeenCount] = useState(allMessages.length)
+
+  // Live user search popup
+  const [searchTerm, setSearchTerm] = useState('')
+  const [searchResults, setSearchResults] = useState<Row[]>([])
+  const [searching, setSearching] = useState(false)
+
+  // Admin-only create group modal
+  const [creatingGroup, setCreatingGroup] = useState(false)
+  const [groupName, setGroupName] = useState('')
+  const [memberSearch, setMemberSearch] = useState('')
+  const [memberResults, setMemberResults] = useState<Row[]>([])
+  const [selectedMembers, setSelectedMembers] = useState<Row[]>([])
+  const [groupBusy, setGroupBusy] = useState(false)
+
   const feedRef = useRef<HTMLDivElement | null>(null)
+
+  const peers = useMemo(() => {
+    const map = new Map<string, Row>()
+    for (const p of [...savedPeers, ...extraPeers]) {
+      if (!map.has(p.id)) map.set(p.id, p)
+    }
+    return Array.from(map.values())
+  }, [savedPeers, extraPeers])
 
   const pendingPurchases = useMemo(
     () =>
@@ -38,7 +68,7 @@ export function ChatWidget(ctx: Ctx) {
   )
 
   const roomMessages = useMemo(
-    () => allMessages.filter((m) => m.room_key === room.key),
+    () => (room.key ? allMessages.filter((m) => m.room_key === room.key) : []),
     [allMessages, room.key],
   )
 
@@ -53,15 +83,73 @@ export function ChatWidget(ctx: Ctx) {
     }
   }, [open, allMessages.length, room.key])
 
+  useEffect(() => {
+    const q = searchTerm.trim()
+    if (!q) {
+      setSearchResults([])
+      return
+    }
+    let live = true
+    const t = setTimeout(async () => {
+      setSearching(true)
+      try {
+        const res = await act('chatSearch', { query: q })
+        if (live) setSearchResults(res.users || [])
+      } catch {
+        if (live) setSearchResults([])
+      } finally {
+        if (live) setSearching(false)
+      }
+    }, 200)
+    return () => {
+      live = false
+      clearTimeout(t)
+    }
+  }, [searchTerm])
+
+  useEffect(() => {
+    const q = memberSearch.trim()
+    if (!q || !creatingGroup) {
+      setMemberResults([])
+      return
+    }
+    let live = true
+    const t = setTimeout(async () => {
+      try {
+        const res = await act('chatSearch', { query: q })
+        if (live) setMemberResults(res.users || [])
+      } catch {
+        if (live) setMemberResults([])
+      }
+    }, 200)
+    return () => {
+      live = false
+      clearTimeout(t)
+    }
+  }, [memberSearch, creatingGroup])
+
+  function startDm(peer: Row) {
+    setExtraPeers((prev) => (prev.some((x) => x.id === peer.id) ? prev : [peer, ...prev]))
+    setRoom({
+      type: 'dm',
+      key: dmRoomKey(d.user.id, peer.id),
+      title: peer.display_name || peer.name,
+      peer,
+    })
+    setSearchTerm('')
+    setSearchResults([])
+  }
+
   async function send(orderId?: string) {
     const body = draft.trim()
-    if (!body && !orderId) return
+    if ((!body && !orderId) || !room.key) return
     setSending(true)
     try {
       await act(
         'chatSend',
         {
           roomType: room.type,
+          roomKey: room.type === 'group' ? room.key : undefined,
           recipientId: room.type === 'dm' ? room.peer?.id || null : null,
           body: body || (orderId ? `Attached order ${orderId} for verification` : ''),
           orderId: orderId || null,
@@ -88,6 +176,28 @@ export function ChatWidget(ctx: Ctx) {
     }
   }
 
+  async function handleCreateGroup(e: React.FormEvent) {
+    e.preventDefault()
+    if (!groupName.trim() || groupBusy) return
+    setGroupBusy(true)
+    try {
+      const grp = await act(
+        'createChatGroup',
+        { name: groupName.trim(), memberIds: selectedMembers.map((m) => m.id) },
+        'Group chat created',
+      )
+      setRoom({ type: 'group', key: grp.room_key, title: grp.name })
+      setGroupName('')
+      setMemberSearch('')
+      setSelectedMembers([])
+      setCreatingGroup(false)
+    } catch (err: any) {
+      toast(err.message || 'Could not create group chat')
+    } finally {
+      setGroupBusy(false)
+    }
+  }
+
   return (
     <>
       {!open && (
@@ -107,19 +217,79 @@ export function ChatWidget(ctx: Ctx) {
       )}
 
       {open && (
-        <section className="chat-drawer" aria-label="Admin and reseller chat">
+        <section className="chat-drawer" aria-label="Chat messages">
           <aside className="chat-rail">
             <div className="chat-rail-head">
               <b>Messages</b>
             </div>
-            <button
-              type="button"
-              className={'chat-room-btn ' + (room.key === 'group:general' ? 'active' : '')}
-              onClick={() => setRoom({ type: 'group', key: 'group:general' })}
-            >
-              <Users size={14} />
-              <span>Group chat</span>
-            </button>
+
+            <div className="chat-search-wrap">
+              <div className="chat-search-input">
+                <Search size={13} />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Search user…"
+                  aria-label="Search existing users to message"
+                />
+                {searchTerm && (
+                  <button type="button" className="iconbtn ghost" onClick={() => setSearchTerm('')} aria-label="Clear search">
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+              {searchTerm.trim().length > 0 && (
+                <div className="chat-search-popup" role="listbox">
+                  {searching ? (
+                    <small className="chat-empty-peer">Searching…</small>
+                  ) : searchResults.length > 0 ? (
+                    searchResults.map((u) => (
+                      <button type="button" key={u.id} className="chat-search-hit" onClick={() => startDm(u)}>
+                        <span>
+                          <b>{u.display_name || u.name}</b>
+                          <small>{u.email}</small>
+                        </span>
+                        <em>{u.role === 'ADMIN' ? 'Admin' : u.role === 'RESELLER' ? 'Reseller' : 'Customer'}</em>
+                      </button>
+                    ))
+                  ) : (
+                    <small className="chat-empty-peer">No matching user found.</small>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="chat-rail-cap-row">
+              <span>Groups</span>
+              {isAdmin && (
+                <button type="button" className="chat-new-group-btn" onClick={() => setCreatingGroup(true)}>
+                  <Plus size={11} /> New
+                </button>
+              )}
+            </div>
+            {!isCustomer && (
+              <button
+                type="button"
+                className={'chat-room-btn ' + (room.key === 'group:general' ? 'active' : '')}
+                onClick={() => setRoom({ type: 'group', key: 'group:general', title: 'General group' })}
+              >
+                <Users size={13} />
+                <span>General</span>
+              </button>
+            )}
+            {groups.map((g) => (
+              <button
+                type="button"
+                key={g.id}
+                className={'chat-room-btn ' + (room.key === g.room_key ? 'active' : '')}
+                onClick={() => setRoom({ type: 'group', key: g.room_key, title: g.name })}
+              >
+                <Users size={13} />
+                <span>{g.name}</span>
+              </button>
+            ))}
+
             <div className="chat-rail-cap">Direct messages</div>
             <div className="chat-peer-list">
               {peers.map((peer) => {
@@ -129,23 +299,29 @@ export function ChatWidget(ctx: Ctx) {
                     type="button"
                     key={peer.id}
                     className={'chat-room-btn ' + (room.key === key ? 'active' : '')}
-                    onClick={() => setRoom({ type: 'dm', key, peer })}
+                    onClick={() => startDm(peer)}
                   >
-                    {peer.role === 'ADMIN' ? <ShieldCheck size={14} /> : <MessageSquare size={13} />}
+                    {peer.role === 'ADMIN' ? <ShieldCheck size={13} /> : <MessageSquare size={13} />}
                     <span>{peer.display_name || peer.name}</span>
                     {peer.role === 'ADMIN' && <small>Admin</small>}
                   </button>
                 )
               })}
-              {!peers.length && <small className="chat-empty-peer">No other users yet</small>}
+              {!peers.length && <small className="chat-empty-peer">Search a user above to start a DM</small>}
             </div>
           </aside>
 
           <div className="chat-main">
             <header className="chat-head">
               <div>
-                <b>{room.type === 'group' ? 'Group chat (All Admins & Resellers)' : room.peer?.display_name || room.peer?.name}</b>
-                <small>{room.type === 'group' ? 'Shared channel' : room.peer?.role === 'ADMIN' ? 'Private DM with Admin' : 'Private DM'}</small>
+                <b>{room.title}</b>
+                <small>
+                  {room.type === 'group'
+                    ? 'Group chat'
+                    : room.peer
+                      ? `Direct message · ${room.peer.role === 'ADMIN' ? 'Admin' : room.peer.role === 'RESELLER' ? 'Reseller' : 'Customer'}`
+                      : 'Use the search box to find any user'}
+                </small>
               </div>
               <button type="button" className="iconbtn ghost" aria-label="Close chat" onClick={() => setOpen(false)}>
                 <X size={16} />
@@ -174,12 +350,24 @@ export function ChatWidget(ctx: Ctx) {
                       <div className="chat-order-card">
                         <div className="chat-order-top">
                           <b>{m.order_id}</b>
-                          <Status value={orderStatus === 'Pending Verification' ? 'Waiting for Verification' : orderStatus === 'Completed' ? 'Confirmed' : orderStatus || 'Pending'} />
+                          <Status
+                            value={
+                              orderStatus === 'Pending Verification'
+                                ? 'Waiting for Verification'
+                                : orderStatus === 'Completed'
+                                  ? 'Confirmed'
+                                  : orderStatus || 'Pending'
+                            }
+                          />
                         </div>
                         <small>
                           {m.order_qty} × {m.order_product} · <b className="amount">{php(m.order_total, true)}</b> · {m.order_method}
                         </small>
-                        {m.order_reference && <small>Ref: <code>{m.order_reference}</code></small>}
+                        {m.order_reference && (
+                          <small>
+                            Ref: <code>{m.order_reference}</code>
+                          </small>
+                        )}
                         <div className="actions" style={{ marginTop: 8 }}>
                           {canApprove && (
                             <Button
@@ -203,7 +391,11 @@ export function ChatWidget(ctx: Ctx) {
               {!roomMessages.length && (
                 <div className="chat-empty">
                   <MessageSquare size={20} />
-                  <span>No messages yet. Say hello or attach a pending order below.</span>
+                  <span>
+                    {room.key
+                      ? 'No messages yet. Start the conversation below.'
+                      : 'Search any username, store name, or email on the left to start messaging.'}
+                  </span>
                 </div>
               )}
             </div>
@@ -246,7 +438,7 @@ export function ChatWidget(ctx: Ctx) {
                 void send()
               }}
             >
-              {isReseller && (
+              {isReseller && room.key && (
                 <button
                   type="button"
                   className={'iconbtn ' + (pickerOpen ? 'active' : 'ghost')}
@@ -260,16 +452,87 @@ export function ChatWidget(ctx: Ctx) {
               <input
                 type="text"
                 value={draft}
-                disabled={sending}
+                disabled={sending || !room.key}
                 onChange={(e) => setDraft(e.target.value)}
-                placeholder={room.type === 'group' ? 'Message group chat…' : `Message ${room.peer?.display_name || 'user'}…`}
+                placeholder={!room.key ? 'Search and select a user first…' : `Message ${room.title}…`}
               />
-              <Button size="sm" variant="default" type="submit" disabled={sending || !draft.trim()}>
+              <Button size="sm" variant="default" type="submit" disabled={sending || !draft.trim() || !room.key}>
                 <Send size={13} />
               </Button>
             </form>
           </div>
         </section>
+      )}
+
+      {isAdmin && creatingGroup && (
+        <Dialog title="Create group chat" close={() => setCreatingGroup(false)}>
+          <form onSubmit={handleCreateGroup} className="formgrid">
+            <Field label="Group name" wide>
+              <input
+                required
+                minLength={2}
+                maxLength={80}
+                value={groupName}
+                onChange={(e) => setGroupName(e.target.value)}
+                placeholder="e.g. VIP Resellers, POE 2 Restock Alerts"
+              />
+            </Field>
+            <Field label="Add specific members (optional — leave blank for open group)" wide>
+              <input
+                type="text"
+                value={memberSearch}
+                onChange={(e) => setMemberSearch(e.target.value)}
+                placeholder="Search users by name or email to add…"
+              />
+              {memberResults.length > 0 && (
+                <div className="chat-member-results">
+                  {memberResults
+                    .filter((u) => !selectedMembers.some((m) => m.id === u.id))
+                    .map((u) => (
+                      <button
+                        type="button"
+                        key={u.id}
+                        className="chat-search-hit"
+                        onClick={() => {
+                          setSelectedMembers((prev) => [...prev, u])
+                          setMemberSearch('')
+                          setMemberResults([])
+                        }}
+                      >
+                        <span>
+                          <b>{u.display_name || u.name}</b>
+                          <small>{u.email}</small>
+                        </span>
+                        <em>+ Add</em>
+                      </button>
+                    ))}
+                </div>
+              )}
+              {selectedMembers.length > 0 && (
+                <div className="actions" style={{ flexWrap: 'wrap', marginTop: 8 }}>
+                  {selectedMembers.map((m) => (
+                    <span key={m.id} className="notechip" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      {m.display_name || m.name}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedMembers((prev) => prev.filter((x) => x.id !== m.id))}
+                        style={{ background: 'none', border: 0, cursor: 'pointer', color: 'inherit', padding: 0 }}
+                        aria-label="Remove member"
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </Field>
+            <div className="formend wide">
+              <Button type="submit" variant="default" disabled={groupBusy || groupName.trim().length < 2}>
+                {groupBusy ? 'Creating…' : 'Create group chat'}
+              </Button>
+            </div>
+          </form>
+        </Dialog>
       )}
     </>
   )

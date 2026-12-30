@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {embedded,one,rows} from '../lib/db'
-import {customerOrder,deliver,dmRoomKey,refundDefective,releaseCustomerOrder,replaceDefective,reportDefective,reserve,saveOrderNotes,saveProduct,sendChatMessage,shopOrder,updateResellerStockItem} from '../lib/commerce'
+import {createChatGroup,customerOrder,deliver,dmRoomKey,refundDefective,releaseCustomerOrder,replaceDefective,reportDefective,reserve,saveOrderNotes,saveProduct,searchChatUsers,sendChatMessage,shopOrder,updateResellerStockItem} from '../lib/commerce'
 
 test('Flow 1-3: Buying Stock (Maya Admin QR) -> Saved Instructions -> 3-stage Customer PO & Delivery Card', async () => {
   const db = await embedded()
@@ -515,4 +515,25 @@ test('Chat supports Group & Private DM and attaches pending order for Admin appr
 
   const adminNotif = await rows(db, "select title from notifications where owner_id=$1 and title='Order shared in chat for approval'", [admin])
   assert.equal(adminNotif.length, 1)
+
+  // Customer can search existing users and DM anyone; only Admin can create group chats
+  const customer = randomUUID()
+  await db.query("insert into profiles(id,name,email,role) values($1,'Buyer Jane','jane@test.local','CUSTOMER')", [customer])
+
+  const found = await searchChatUsers(db, customer, 'Chat Reseller')
+  assert.equal(found.length, 1)
+  assert.equal(found[0].id, reseller)
+
+  const custDm = await db.tx((q) => sendChatMessage(q, customer, { roomType: 'dm', recipientId: reseller, body: 'Is POE 2 key available?' }))
+  assert.equal(custDm.room_key, dmRoomKey(customer, reseller))
+
+  // Non-admins cannot create group chats
+  await assert.rejects(db.tx((q) => createChatGroup(q, reseller, { name: 'Reseller Group', memberIds: [] })))
+  await assert.rejects(db.tx((q) => createChatGroup(q, customer, { name: 'Customer Group', memberIds: [] })))
+
+  // Admin creates a group chat with specific members
+  const grp2 = await db.tx((q) => createChatGroup(q, admin, { name: 'VIP Support', memberIds: [reseller, customer] }))
+  assert.ok(grp2.room_key.startsWith('group:'))
+  const grpMsg = await db.tx((q) => sendChatMessage(q, customer, { roomType: 'group', roomKey: grp2.room_key, body: 'Thanks for adding me!' }))
+  assert.equal(grpMsg.room_key, grp2.room_key)
 })

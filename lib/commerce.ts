@@ -383,23 +383,45 @@ export async function updateResellerStockItem(q:Query,resellerId:string,input:un
 export function dmRoomKey(a:string,b:string){
  return 'dm:'+[a,b].sort().join(':')
 }
+export async function activeUser(q:Query,id:string){
+ const user=await one(q,'select * from profiles where id=$1 for no key update',[id])
+ check(user&&['ADMIN','RESELLER','CUSTOMER'].includes(user.role),'Access denied.',403)
+ check(!user.suspended,'This account is suspended.',403)
+ return user
+}
 export const chatSendSchema=z.object({
  roomType:z.enum(['group','dm']),
+ roomKey:z.string().trim().min(1).max(120).optional(),
  recipientId:z.uuid().nullable().optional(),
  body:z.string().trim().max(2000).optional().default(''),
  orderId:z.string().regex(/^SP-\d{8}-\d+$/).nullable().optional(),
 }).strict()
 export async function sendChatMessage(q:Query,senderId:string,input:unknown){
  const d=chatSendSchema.parse(input)
- const sender=await activeSeller(q,senderId)
+ const sender=await activeUser(q,senderId)
  check(d.body.length>0||Boolean(d.orderId),'Enter a message or attach a pending order.')
  let roomKey='group:general'
  let recipientId:string|null=null
  if(d.roomType==='dm'){
   check(d.recipientId&&d.recipientId!==senderId,'Select a recipient for private messaging.')
-  const peer=await activeSeller(q,d.recipientId)
+  const peer=await activeUser(q,d.recipientId)
   roomKey=dmRoomKey(senderId,peer.id)
   recipientId=peer.id
+ }else{
+  roomKey=d.roomKey||'group:general'
+  if(roomKey!=='group:general'){
+   const grp=await one(q,'select id,room_key from chat_groups where room_key=$1',[roomKey])
+   check(grp,'Group chat not found.',404)
+   if(sender.role!=='ADMIN'){
+    const memCount=await one(q,'select count(*)::int n from chat_group_members where group_id=$1',[grp.id])
+    if(Number(memCount?.n||0)>0){
+     const member=await one(q,'select 1 from chat_group_members where group_id=$1 and user_id=$2',[grp.id,senderId])
+     check(member,'You are not a member of this group chat.',403)
+    }
+   }
+  }else{
+   check(sender.role==='ADMIN'||sender.role==='RESELLER','Access denied to this group.',403)
+  }
  }
  if(d.orderId){
   const po=await one(q,'select id,owner_id,status from purchase_orders where id=$1',[d.orderId])
@@ -410,4 +432,27 @@ export async function sendChatMessage(q:Query,senderId:string,input:unknown){
   await notify(q,null,'Order shared in chat for approval',`${d.orderId} · ${sender.name}`)
  }
  return msg
+}
+export async function createChatGroup(q:Query,adminId:string,input:unknown){
+ await active(q,adminId,'ADMIN')
+ const d=z.object({name:z.string().trim().min(2,'Enter a group name.').max(80),memberIds:z.array(z.uuid()).max(200).optional().default([])}).strict().parse(input)
+ const grp=await one(q,`insert into chat_groups(room_key,name,created_by) values('group:'||gen_random_uuid()::text,$1,$2) returning *`,[d.name,adminId])
+ const uniqueMembers=[...new Set(d.memberIds)]
+ if(uniqueMembers.length>0){
+  const allMembers=[...new Set([adminId,...uniqueMembers])]
+  await q.query('insert into chat_group_members(group_id,user_id) select $1,unnest($2::uuid[]) on conflict do nothing',[grp.id,allMembers])
+ }
+ return grp
+}
+export async function searchChatUsers(q:Query,userId:string,rawQuery:string){
+ await activeUser(q,userId)
+ const term=rawQuery.trim()
+ if(!term)return []
+ const pattern=`%${term}%`
+ return rows(q,`select id,name,role,coalesce(nullif(store_name,''),name) display_name,email
+  from profiles
+  where not suspended and id<>$1
+   and (name ilike $2 or coalesce(store_name,'') ilike $2 or email ilike $2)
+  order by case when role='ADMIN' then 0 when role='RESELLER' then 1 else 2 end, name
+  limit 12`,[userId,pattern])
 }

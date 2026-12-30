@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {embedded,one,rows} from '../lib/db'
-import {customerOrder,deliver,refundDefective,releaseCustomerOrder,replaceDefective,reportDefective,reserve,saveOrderNotes,saveProduct,shopOrder} from '../lib/commerce'
+import {customerOrder,deliver,refundDefective,releaseCustomerOrder,replaceDefective,reportDefective,reserve,saveOrderNotes,saveProduct,shopOrder,updateResellerStockItem} from '../lib/commerce'
 
 test('Flow 1-3: Buying Stock (Maya Admin QR) -> Saved Instructions -> 3-stage Customer PO & Delivery Card', async () => {
   const db = await embedded()
@@ -351,4 +351,70 @@ test('Reseller reports defective item -> notifies Admin -> Admin replaces with s
   )
   assert.equal(refunded.status, 'Refunded')
   assert.equal(refunded.admin_notes, 'Refunded via GCash ref #998877')
+})
+
+test('Reseller stock sheet dropdown flags FOR REPLACEMENT / FOR REFUND and notifies Admin immediately', async () => {
+  const db = await embedded()
+  const admin = randomUUID()
+  const reseller = randomUUID()
+
+  await db.query(
+    "insert into profiles(id,name,email,role,pre_approved) values($1,'Admin','admin@test.local','ADMIN',false),($2,'Sheet Reseller','sheet@test.local','RESELLER',true)",
+    [admin, reseller],
+  )
+
+  const prod = await db.tx((q) =>
+    saveProduct(q, {
+      name: 'POE 2 – Key',
+      game: 'POE 2',
+      category: 'Game Key',
+      subtype: 'Key',
+      description: '',
+      cost: 5000,
+      price: 9000,
+      threshold: 1,
+      qty: 2,
+      raw: 'MTES-3LZB-Z66H-9XC6-7BBZ\nMTBT-FBNW-BPMN-ZJRN-D92D',
+      formatCredentials: true,
+    }),
+  )
+
+  await db.tx((q) =>
+    reserve(q, reseller, {
+      product: prod.id,
+      qty: 1,
+      method: 'GCash',
+      request: randomUUID(),
+      finalize: true,
+    }),
+  )
+
+  const stockRow = await one(db, 'select item_id from reseller_inventory where owner_id=$1', [reseller])
+
+  // Switch dropdown to FOR REPLACEMENT with note
+  const res1 = await db.tx((q) =>
+    updateResellerStockItem(q, reseller, {
+      itemId: stockRow.item_id,
+      state: 'For Replacement',
+      notes: 'Key already claimed',
+    }),
+  )
+  assert.equal(res1.state, 'For Replacement')
+  assert.equal(res1.report.request_type, 'FOR REPLACEMENT')
+  assert.equal(res1.report.reseller_notes, 'Key already claimed')
+  assert.equal(Number(res1.report.refund_due), 9000)
+
+  // Switch same pending item to FOR REFUND -> updates existing pending defective report cleanly
+  const res2 = await db.tx((q) =>
+    updateResellerStockItem(q, reseller, {
+      itemId: stockRow.item_id,
+      state: 'For Refund',
+      notes: 'Buyer prefers refund',
+    }),
+  )
+  assert.equal(res2.report.id, res1.report.id)
+  assert.equal(res2.report.request_type, 'FOR REFUND')
+
+  const notifs = await rows(db, "select title from notifications where owner_id=$1 and title like 'Stock flagged:%'", [admin])
+  assert.equal(notifs.length, 2)
 })

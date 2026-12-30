@@ -344,3 +344,39 @@ export async function updateDefectiveNotes(q:Query,adminId:string,input:unknown)
  check(updated,'Defective report unavailable.',404)
  return updated
 }
+export const updateResellerStockSchema=z.object({
+ itemId:z.uuid(),
+ state:z.enum(['Available','Sold','Defective','For Replacement','For Refund']),
+ notes:z.string().trim().max(2000).optional(),
+}).strict()
+export async function updateResellerStockItem(q:Query,resellerId:string,input:unknown){
+ const d=updateResellerStockSchema.parse(input)
+ const reseller=await active(q,resellerId,'RESELLER')
+ const row=await one(q,`select r.item_id,r.state,r.price,r.order_id,r.customer_order,r.notes,i.product_id,i.secret,p.name product_name
+  from reseller_inventory r
+  join inventory_items i on i.id=r.item_id
+  join products p on p.id=i.product_id
+  where r.item_id=$1 and r.owner_id=$2 for update of r`,[d.itemId,resellerId])
+ check(row,'Stock item unavailable.',404)
+ check(row.state!=='Reserved','Reserved items tied to an open order cannot be edited manually.',409)
+ const nextNotes=d.notes!==undefined?d.notes:(row.notes||'')
+ await q.query('update reseller_inventory set state=$3,notes=$4 where item_id=$1 and owner_id=$2',[d.itemId,resellerId,d.state,nextNotes])
+ const isIssue=['Defective','For Replacement','For Refund'].includes(d.state)
+ let report:any=null
+ if(isIssue){
+  const requestType=d.state==='For Replacement'?'FOR REPLACEMENT':d.state==='For Refund'?'FOR REFUND':'DEFECTIVE'
+  const existing=await one(q,"select * from defective_reports where defective_item_id=$1 and status='Pending' for update",[d.itemId])
+  const reportNote=nextNotes||`Flagged as ${requestType} from Reseller Inventory`
+  if(existing){
+   report=await one(q,'update defective_reports set request_type=$2,reseller_notes=$3 where id=$1 returning *',[existing.id,requestType,reportNote])
+  }else{
+   const orderId=row.customer_order||row.order_id
+   const orderKind=row.customer_order?'Customer':'Purchase'
+   const code=row.secret||row.product_name
+   report=await one(q,`insert into defective_reports(order_id,order_kind,purchase_order_id,reseller_id,product_id,product_name,defective_item_id,defective_code,qty,refund_due,reseller_notes,request_type,status)
+    values($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$10,$11,'Pending') returning *`,[orderId,orderKind,row.order_id,resellerId,row.product_id,row.product_name,d.itemId,code,row.price,reportNote,requestType])
+  }
+  await notify(q,null,`Stock flagged: ${requestType}`,`${row.order_id} · ${reseller.name} · ${row.product_name}${nextNotes?' — '+nextNotes.slice(0,100):''}`)
+ }
+ return {itemId:d.itemId,state:d.state,notes:nextNotes,report}
+}

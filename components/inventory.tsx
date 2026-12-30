@@ -1,7 +1,7 @@
 'use client'
 import {useMemo,useState} from 'react'
 import {Archive,ArrowDownToLine,ArrowRight,ArrowUpFromLine,Boxes,Copy,FileSpreadsheet,Layers3,Lock,Package,PackagePlus,Pencil,Plus,RotateCcw,TriangleAlert,Unlock,Wallet,ShoppingBag,TrendingUp,CircleDollarSign} from 'lucide-react'
-import {type Ctx,type Row,Empty,Field,ProductIcon,SearchBox,SectionTitle,csv,php,Status} from './shared'
+import {type Ctx,type Row,Empty,Field,ProductIcon,SearchBox,SectionTitle,csv,download,php,Status} from './shared'
 import {Dialog} from './ui/dialog'
 import {Button} from './ui/button'
 import {Form,Run,val,cents} from './forms'
@@ -28,7 +28,7 @@ export function Restock(ctx:Ctx&{selected?:string}){
    <Button onClick={()=>go('Inventory')}><Boxes size={15}/>Manage inventory</Button>
    <Button onClick={()=>go('Orders')}>Review orders <ArrowRight size={14}/></Button>
   </SectionTitle>
-  <div className="tabs"><button className="selected">Add stock &amp; overview</button><button onClick={()=>go('Inventory')}>Manage inventory</button></div>
+  <div className="tabs"><button className="selected">Add stock &amp; overview</button><button onClick={()=>go('Inventory')}>Manage inventory</button><button onClick={()=>go('Defective')}>Defective items{(d.defectiveReports||[]).filter((r:Row)=>r.status==='Pending').length>0?` (${(d.defectiveReports||[]).filter((r:Row)=>r.status==='Pending').length})`:''}</button></div>
   <div className="metrics">
    <Metric label="Available stock" value={totalAvailable.toLocaleString()} foot={'Across '+activeProducts.length+' active products'} icon={Boxes} color="var(--accent)" index={0} values={activeProducts.map(r=>r.available)}/>
    <Metric label="Reserved stock" value={totalReserved.toLocaleString()} foot="Held for pending orders" icon={Package} color="var(--warn)" index={1} values={activeProducts.map(r=>r.reserved||0)}/>
@@ -293,7 +293,8 @@ export function Inventory(ctx:Ctx){
  const subtypes=['All subtypes',...new Set(d.products.filter(p=>(game==='All games'||p.game===game)&&(cat==='All categories'||p.category===cat)).map(p=>p.subtype))]
  const list=d.products.filter(p=>(filter==='Archived'?p.archived:!p.archived)&&(filter!=='Low stock'||p.available<=p.threshold)&&(game==='All games'||p.game===game)&&(cat==='All categories'||p.category===cat)&&(sub==='All subtypes'||p.subtype===sub)&&[p.name,p.game,p.category,p.subtype].join(' ').toLowerCase().includes(search.toLowerCase()))
  function exportCSV(){csv('stockpulse-inventory.csv',list.map(p=>({id:p.id,name:p.name,game:p.game,category:p.category,subtype:p.subtype,cost:p.cost/100,price:p.price/100,threshold:p.threshold,qty:0,available:p.available,reserved:p.reserved,sold:p.sold,raw:'',description:p.description})))}
- return <><SectionTitle title="Manage inventory" subtitle="Filter by Game → Category → Subtype and update selling prices for unsold stock. Unit cost is locked."><Button onClick={()=>I(true)}><ArrowUpFromLine size={15}/>Import CSV</Button><Button disabled={!list.length} onClick={exportCSV}><ArrowDownToLine size={15}/>Export</Button><Button variant="default" onClick={()=>go('Restock')}><Plus size={15}/>Add stock</Button></SectionTitle><div className="tabs"><button onClick={()=>go('Restock')}>Add stock &amp; overview</button><button className="selected">Manage inventory</button></div>
+ const pendingDefective=(d.defectiveReports||[]).filter((r:Row)=>r.status==='Pending').length
+ return <><SectionTitle title="Manage inventory" subtitle="Filter by Game → Category → Subtype and update selling prices for unsold stock. Unit cost is locked."><Button onClick={()=>I(true)}><ArrowUpFromLine size={15}/>Import CSV</Button><Button disabled={!list.length} onClick={exportCSV}><ArrowDownToLine size={15}/>Export</Button><Button variant="default" onClick={()=>go('Restock')}><Plus size={15}/>Add stock</Button></SectionTitle><div className="tabs"><button onClick={()=>go('Restock')}>Add stock &amp; overview</button><button className="selected">Manage inventory</button><button onClick={()=>go('Defective')}>Defective items{pendingDefective>0?` (${pendingDefective})`:''}</button></div>
  <section className="panel"><div className="toolbar">
   <SearchBox value={search} set={S} placeholder="Search products…"/>
   <select aria-label="Filter game" value={game} onChange={e=>{G(e.target.value);C('All categories');Sub('All subtypes')}}>{games.map(x=><option key={x}>{x}</option>)}</select>
@@ -341,7 +342,7 @@ function InstructionEditor({productId,initial,act}:{productId:string,initial:str
   </div>
  </div>
 }
-function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder}=ctx,[search,S]=useState(''),[state,set]=useState('Available'),[openInstr,setOpenInstr]=useState<string>(''),[priceTarget,setPriceTarget]=useState<{id:string,name:string,avgCost:number,sellPrice:number|null}|null>(null),[draftSellPrice,setDraftSellPrice]=useState('')
+function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search,S]=useState(''),[state,set]=useState('All'),[sheetMode,setSheetMode]=useState<'sheet'|'notepad'>('sheet'),[busyId,setBusyId]=useState(''),[noteDrafts,setNoteDrafts]=useState<Record<string,string>>({}),[openInstr,setOpenInstr]=useState<string>(''),[priceTarget,setPriceTarget]=useState<{id:string,name:string,avgCost:number,sellPrice:number|null}|null>(null),[draftSellPrice,setDraftSellPrice]=useState('')
  const purchases=d.orders.filter(o=>o.kind==='Purchase'&&o.delivered),sales=d.orders.filter(o=>o.kind==='Customer'&&['Delivering','Completed'].includes(o.status)),pending=d.orders.filter(o=>o.kind==='Customer'&&['Pending','Waiting for Payment','Paid'].includes(o.status))
  const availableStock=d.stock.filter(s=>s.state==='Available')
  const instrMap=new Map<string,string>((d.instructions||[]).map((r:Row)=>[r.product_id,r.instructions||'']))
@@ -355,8 +356,22 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder}=ctx,[search,S]=us
   productMap.set(item.product_id,existing)
  }
 
+ const filteredStock=d.stock.filter(i=>(state==='All'||i.state===state)&&[i.product_name,i.game,i.category,i.subtype,i.secret,i.order_id,i.notes,i.state].join(' ').toLowerCase().includes(search.toLowerCase()))
+ const notepadText=filteredStock.map(i=>`${i.secret||i.product_name}  |  ${i.state.toUpperCase()}${i.notes?`  |  ${i.notes}`:''}`).join('\n')
+ async function updateStockRow(item:Row,nextState:string,nextNotes?:string){
+  setBusyId(item.id)
+  try{
+   const flagged=['Defective','For Replacement','For Refund'].includes(nextState)
+   await act('updateResellerStockItem',{itemId:item.id,state:nextState,notes:nextNotes!==undefined?nextNotes:(noteDrafts[item.id]??item.notes??'')},flagged?`Flagged as ${nextState.toUpperCase()} · Admin notified`:'Stock item updated')
+  }catch(e:any){
+   toast(e.message||'Could not update stock item')
+  }finally{
+   setBusyId('')
+  }
+ }
+
  const metrics=[['Available inventory',String(availableStock.length),Boxes],['Total purchases',php(purchases.reduce((n,o)=>n+o.net_revenue,0)),ShoppingBag],['Total sales',php(sales.reduce((n,o)=>n+o.total,0)),Wallet],['Actual profit',php(sales.reduce((n,o)=>n+o.total-o.cost,0)),TrendingUp]] as const
- return <><SectionTitle title="My inventory" subtitle="Available stock organized by Game → Category → Sub-type, with default selling prices and saved delivery instructions."><Button variant="default" onClick={()=>go('Buy Stock')}><ShoppingBag size={15}/>Buy stock</Button><Button onClick={()=>go('Settings#sheet')}><FileSpreadsheet size={15}/>My Google Sheet</Button><Run run={async()=>{const {items}=await act('codes',{});await navigator.clipboard.writeText(items.filter((i:Row)=>i.state==='Available').map((i:Row)=>i.name+(i.secret?' · '+i.secret:'')).join('\n'));ctx.toast('Available inventory copied')}}><Copy size={15}/>Copy inventory</Run></SectionTitle><div className="metrics">{metrics.map(([l,v,i],k)=><Metric key={l} label={l} value={v} foot="All time" icon={i} color={['var(--accent)','var(--muted)','var(--text-secondary)','var(--good)'][k]} index={k} values={[]}/>)}</div>
+ return <><SectionTitle title="My inventory" subtitle="Manage your stock directly in the built-in spreadsheet/notepad, set default selling prices, and flag defective items for Admin replacement or refund."><Button variant="default" onClick={()=>go('Buy Stock')}><ShoppingBag size={15}/>Buy stock</Button><Button disabled={!filteredStock.length} onClick={()=>csv('stockpulse-my-inventory.csv',filteredStock.map(i=>({product:i.product_name,game:i.game,category:i.category,subtype:i.subtype,code:i.secret||'',status:i.state.toUpperCase(),notes:i.notes||'',cost_php:Number(i.price||0)/100,order_id:i.order_id})))}><FileSpreadsheet size={15}/>Export Excel / CSV</Button><Button disabled={!filteredStock.length} onClick={async()=>{await navigator.clipboard.writeText(notepadText);toast('Stock list copied')}}><Copy size={15}/>Copy list</Button></SectionTitle><div className="metrics">{metrics.map(([l,v,i],k)=><Metric key={l} label={l} value={v} foot="All time" icon={i} color={['var(--accent)','var(--muted)','var(--text-secondary)','var(--good)'][k]} index={k} values={[]}/>)}</div>
  <section className="panel" style={{marginBottom:17}}>
   <div className="panelheader"><div><h2><Boxes/>Categorized stock (Game → Category → Sub-type)</h2><p>Set default selling prices and delivery instructions per item to auto-fill Customer POs</p></div><span className="countpill">{productMap.size}</span></div>
   <CollapsibleGameGroups
@@ -418,5 +433,112 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder}=ctx,[search,S]=us
    </div>
   </Form>
  </Dialog>}
- <section className="panel"><div className="toolbar"><SearchBox placeholder="Search your stock…" value={search} set={S}/><select value={state} onChange={e=>set(e.target.value)} aria-label="Stock status"><option>Available</option><option>Reserved</option><option>Sold</option></select></div><div className="tablewrap"><table><thead><tr><th>Product</th><th>Category</th><th>Purchase price</th><th>Order</th><th>Status</th></tr></thead><tbody>{d.stock.filter(i=>i.state===state&&[i.product_name,i.game,i.category,i.subtype].join(' ').toLowerCase().includes(search.toLowerCase())).map(i=><tr key={i.id}><td><div className="productcell"><ProductIcon name={i.product_name}/><span><b>{i.product_name}</b><small>{i.game}</small></span></div></td><td>{i.category} · {i.subtype}</td><td className="amount">{php(i.price)}</td><td><button className="textlink" onClick={()=>openOrder(i.order_id)}>{i.order_id}</button></td><td><Status value={i.state}/></td></tr>)}</tbody></table></div>{!d.stock.length&&<Empty>Your confirmed purchased stock will appear here once approved by the admin.</Empty>}</section><section className="panel formpanel" style={{marginTop:17}}><h2><CircleDollarSign/>Estimated profit</h2><strong className="tabular">{php(pending.reduce((n,o)=>n+o.total-o.cost,0))}</strong><p>From open customer orders</p><h2>Recent orders</h2>{d.orders.slice(0,4).map(o=><button className="listrow" key={o.id} onClick={()=>openOrder(o.id)}>{o.product_name}<span>{o.order_number?`Order #${o.order_number}`:o.id}</span><b className="tabular">{php(o.total)}</b></button>)}</section></>
+ <section className="panel">
+  <div className="panelheader">
+   <div>
+    <h2><FileSpreadsheet/>Stock sheet &amp; notepad</h2>
+    <p>View your user : pass / codes directly and switch any item to DEFECTIVE, FOR REPLACEMENT, or FOR REFUND to notify Admin immediately</p>
+   </div>
+   <div className="actions">
+    <Button size="sm" variant={sheetMode==='sheet'?'default':'outline'} onClick={()=>setSheetMode('sheet')}>Sheet view</Button>
+    <Button size="sm" variant={sheetMode==='notepad'?'default':'outline'} onClick={()=>setSheetMode('notepad')}>Notepad view</Button>
+   </div>
+  </div>
+  <div className="toolbar">
+   <SearchBox placeholder="Search code, user : pass, product, order, or notes…" value={search} set={S}/>
+   <select value={state} onChange={e=>set(e.target.value)} aria-label="Stock status">
+    <option value="All">All statuses ({d.stock.length})</option>
+    <option value="Available">Available</option>
+    <option value="Sold">Sold</option>
+    <option value="Defective">DEFECTIVE</option>
+    <option value="For Replacement">FOR REPLACEMENT</option>
+    <option value="For Refund">FOR REFUND</option>
+    <option value="Reserved">Reserved</option>
+   </select>
+  </div>
+  {sheetMode==='notepad'?(
+   <div style={{padding:'12px 16px 16px'}}>
+    <textarea
+     readOnly
+     rows={Math.min(18,Math.max(6,filteredStock.length+2))}
+     value={notepadText||'No stock items match your filter.'}
+     style={{width:'100%',fontFamily:'ui-monospace,SFMono-Regular,Menlo,monospace',fontSize:12.5,lineHeight:1.6,padding:12,borderRadius:8,border:'1px solid var(--border-subtle)',background:'var(--surface-sunken)',color:'var(--text-primary)'}}
+    />
+    <div className="actionbar" style={{marginTop:10}}>
+     <Button size="sm" variant="default" disabled={!filteredStock.length} onClick={async()=>{await navigator.clipboard.writeText(notepadText);toast('Notepad copied')}}><Copy size={13}/>Copy notepad</Button>
+     <Button size="sm" disabled={!filteredStock.length} onClick={()=>download('stockpulse-notepad.txt',notepadText)}><ArrowDownToLine size={13}/>Download .txt</Button>
+    </div>
+   </div>
+  ):(
+   <div className="tablewrap">
+    <table>
+     <thead>
+      <tr>
+       <th>Product</th>
+       <th>User : Pass / Code</th>
+       <th>Status</th>
+       <th>Notes</th>
+       <th>Cost / Order</th>
+      </tr>
+     </thead>
+     <tbody>
+      {filteredStock.map(i=>{
+       const noteVal=noteDrafts[i.id]!==undefined?noteDrafts[i.id]:(i.notes||'')
+       const isReserved=i.state==='Reserved'
+       return <tr key={i.id}>
+        <td>
+         <div className="productcell">
+          <ProductIcon name={i.product_name}/>
+          <span><b>{i.product_name}</b><small>{i.game} · {i.subtype}</small></span>
+         </div>
+        </td>
+        <td>
+         <div style={{display:'flex',alignItems:'center',gap:6}}>
+          <code style={{fontSize:12,wordBreak:'break-all'}}>{i.secret||'—'}</code>
+          {i.secret&&<button type="button" className="iconbtn ghost" aria-label="Copy code" onClick={async()=>{await navigator.clipboard.writeText(i.secret);toast('Code copied')}}><Copy size={12}/></button>}
+         </div>
+        </td>
+        <td>
+         {isReserved?(
+          <Status value="Reserved"/>
+         ):(
+          <select
+           aria-label={`Status for ${i.secret||i.product_name}`}
+           value={i.state}
+           disabled={busyId===i.id}
+           onChange={e=>updateStockRow(i,e.target.value)}
+           style={{minWidth:155,fontSize:12.5,fontWeight:500}}
+          >
+           <option value="Available">Available</option>
+           <option value="Sold">Sold</option>
+           <option value="Defective">DEFECTIVE</option>
+           <option value="For Replacement">FOR REPLACEMENT</option>
+           <option value="For Refund">FOR REFUND</option>
+          </select>
+         )}
+        </td>
+        <td>
+         <input
+          type="text"
+          value={noteVal}
+          disabled={isReserved||busyId===i.id}
+          placeholder="Add note (Enter to save)…"
+          onChange={e=>setNoteDrafts(prev=>({...prev,[i.id]:e.target.value}))}
+          onBlur={()=>{if(noteVal!==(i.notes||''))updateStockRow(i,i.state,noteVal)}}
+          onKeyDown={e=>{if(e.key==='Enter'){e.currentTarget.blur()}}}
+          style={{minWidth:160,fontSize:12.5,padding:'5px 8px'}}
+         />
+        </td>
+        <td>
+         <span className="amount">{php(i.price)}</span>
+         <small style={{display:'block'}}><button className="textlink" onClick={()=>openOrder(i.order_id)}>{i.order_id}</button></small>
+        </td>
+       </tr>
+      })}
+     </tbody>
+    </table>
+   </div>
+  )}
+  {!d.stock.length&&<Empty>Your confirmed purchased stock will appear here once approved by the admin.</Empty>}
+ </section><section className="panel formpanel" style={{marginTop:17}}><h2><CircleDollarSign/>Estimated profit</h2><strong className="tabular">{php(pending.reduce((n,o)=>n+o.total-o.cost,0))}</strong><p>From open customer orders</p><h2>Recent orders</h2>{d.orders.slice(0,4).map(o=><button className="listrow" key={o.id} onClick={()=>openOrder(o.id)}>{o.product_name}<span>{o.order_number?`Order #${o.order_number}`:o.id}</span><b className="tabular">{php(o.total)}</b></button>)}</section></>
 }

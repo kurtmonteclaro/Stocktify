@@ -138,6 +138,7 @@ export function DefectiveLog(ctx: Ctx) {
                 <th>Order / product</th>
                 <th>Reseller</th>
                 <th>Defective code</th>
+                <th>Request</th>
                 <th>Refund due</th>
                 <th>Notes</th>
                 <th>Status</th>
@@ -189,6 +190,9 @@ export function DefectiveLog(ctx: Ctx) {
                         </small>
                       )}
                     </div>
+                  </td>
+                  <td>
+                    <Status value={r.request_type || 'DEFECTIVE'} />
                   </td>
                   <td className="amount">{php(r.refund_due, true)}</td>
                   <td>

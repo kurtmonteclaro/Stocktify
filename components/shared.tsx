@@ -7,6 +7,16 @@ export type Row=Record<string,any>
 export type Data={user:Row,paymongoEnabled?:boolean,products:Row[],shopListings?:Row[],orders:Row[],resellers:Row[],stock:Row[],notifications:Row[],settings:Row,merchant:Row,sheet:Row|null,pricing:Row[],qrChannels?:Row[],merchantQrChannels?:Row[],instructions?:Row[],defectiveReports?:Row[],gallery?:Row[],merchantName:string}
 export type Ctx={d:Data,go:(v:string)=>void,refresh:()=>Promise<void>,act:(op:string,input?:unknown,msg?:string)=>Promise<any>,toast:(m:string)=>void,openOrder:(id:string)=>void}
 export const php=(c:number,dec=false)=>new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP',minimumFractionDigits:dec?2:0,maximumFractionDigits:dec?2:2}).format(Number(c||0)/100)
+export function orderNetTotal(o:Row):number{
+ const discount=Math.max(0,Number(o.discount||0))
+ const qty=Number(o.qty||0)
+ const price=Number(o.price||0)
+ if(o.kind==='Customer'&&qty>0&&price>0)return Math.max(0,price*qty-discount)
+ return Math.max(0,Number(o.total||0))
+}
+export function orderProfit(o:Row):number{
+ return orderNetTotal(o)-Number(o.cost||0)
+}
 export const date=(d:any,year=false)=>new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Manila',month:'short',day:'numeric',...(year?{year:'numeric'}:{})}).format(new Date(d))
 export const timestamp=(v:any)=>new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',dateStyle:'medium',timeStyle:'short'}).format(new Date(v))+' PHT'
 export const day=(d:any)=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(d))

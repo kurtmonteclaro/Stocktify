@@ -5,7 +5,7 @@ import {Button} from './ui/button'
 import {Dialog} from './ui/dialog'
 import {Form,val} from './forms'
 import {Metric} from './dashboard'
-import {type Ctx,type Row,Empty,Field,ProductIcon,SectionTitle,Status,date,php} from './shared'
+import {type Ctx,type Row,Empty,Field,ProductIcon,SectionTitle,Status,date,orderProfit,php} from './shared'
 
 function txStatusLabel(o: Row) {
   if (o.kind === 'Purchase') {
@@ -44,7 +44,8 @@ export function ResellerHome(ctx: Ctx) {
   const adminCatalog = d.products.filter((p) => Number(p.available) > 0)
   const completedSales = d.orders.filter((o) => o.kind === 'Customer' && ['Delivering', 'Completed'].includes(o.status))
   const pendingOrders = d.orders.filter((o) => ['Pending', 'Awaiting Payment', 'Waiting for Payment', 'Pending Verification'].includes(o.status))
-  const realizedProfit = completedSales.reduce((sum, o) => sum + (Number(o.total) - Number(o.cost)), 0)
+  const totalDiscounts = completedSales.reduce((sum, o) => sum + Math.max(0, Number(o.discount || 0)), 0)
+  const realizedProfit = completedSales.reduce((sum, o) => sum + orderProfit(o), 0)
 
   const modules = [
     {
@@ -141,10 +142,10 @@ export function ResellerHome(ctx: Ctx) {
         />
         <Metric
           label="Realized profit"
-          value={php(realizedProfit)}
-          foot="From delivered customer POs"
+          value={php(realizedProfit, true)}
+          foot={totalDiscounts > 0 ? `Net of ${php(totalDiscounts, true)} discounts` : 'From delivered customer POs'}
           icon={TrendingUp}
-          color="var(--good)"
+          color={realizedProfit >= 0 ? 'var(--good)' : 'var(--bad)'}
           index={3}
           values={[]}
         />

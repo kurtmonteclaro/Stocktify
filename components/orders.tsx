@@ -6,7 +6,7 @@ import {Dialog} from './ui/dialog'
 import {Form,Run,val} from './forms'
 import {CollapsibleGameGroups} from './collapsible-games'
 import {ItemGalleryDialog,copyImageToClipboard} from './gallery'
-import {type Ctx,type Row,Brand,Empty,Field,ProductIcon,SectionTitle,SearchBox,Status,csv,date,download,php,receipt,upload,timestamp} from './shared'
+import {type Ctx,type Row,Brand,Empty,Field,ProductIcon,SectionTitle,SearchBox,Status,csv,date,download,orderNetTotal,orderProfit,php,receipt,upload,timestamp} from './shared'
 
 const ADMIN_METHODS = ['GCash', 'Maya', 'MariBank', 'Metrobank'] as const
 
@@ -907,8 +907,8 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
     }
   }, [selectedChannel])
 
-  const unitCents = Math.round(Number(price || 0) * 100)
-  const discountCents = Math.round(Number(discount || 0) * 100)
+  const unitCents = Math.max(0, Math.round(Number(price || 0) * 100))
+  const discountCents = Math.max(0, Math.round(Number(discount || 0) * 100))
   const subtotal = unitCents * qty
   const netTotal = Math.max(0, subtotal - discountCents)
   const totalCost = isAdmin ? Number(p?.unitCost || 0) * qty : units.slice(0, qty).reduce((sum, item) => sum + Number(item.price || 0), 0)
@@ -922,6 +922,7 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
       setId(productId)
       setQty(1)
     }
+    setDiscount('0')
     setActiveOrderId('')
     setDeliveryCard(null)
     setPaidRef('')
@@ -1113,18 +1114,19 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                   <div>
                     <small style={{ color: 'var(--muted)' }}>
                       {activeOrder.buyer} · {activeOrder.qty} × {activeOrder.product_name}
+                      {Number(activeOrder.discount || 0) > 0 ? ` · -${php(activeOrder.discount, true)} discount` : ''}
                     </small>
                     <b style={{ display: 'block', fontSize: 18 }} className="amount">
-                      {php(activeOrder.total, true)}
+                      {php(orderNetTotal(activeOrder), true)}
                     </b>
                   </div>
                   <div style={{ textAlign: 'right' }}>
                     <small style={{ color: 'var(--muted)' }}>Profit</small>
                     <b
                       style={{ display: 'block' }}
-                      className={Number(activeOrder.total) >= Number(activeOrder.cost) ? 'positive amount' : 'negative amount'}
+                      className={orderProfit(activeOrder) >= 0 ? 'positive amount' : 'negative amount'}
                     >
-                      {php(Number(activeOrder.total) - Number(activeOrder.cost), true)}
+                      {php(orderProfit(activeOrder), true)}
                     </b>
                   </div>
                 </div>
@@ -1297,7 +1299,9 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
 
                 <div className="po-focus-summary wide">
                   <div>
-                    <small style={{ color: 'var(--muted)' }}>Net total</small>
+                    <small style={{ color: 'var(--muted)' }}>
+                      Net total{discountCents > 0 ? ` (${php(subtotal, true)} - ${php(discountCents, true)})` : ''}
+                    </small>
                     <b style={{ display: 'block', fontSize: 17 }} className="amount">
                       {php(netTotal, true)}
                     </b>
@@ -1441,7 +1445,7 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
             </div>
             <div className="kv total">
               <span>Net Total</span>
-              <b>{php(activeOrder.total, true)}</b>
+              <b>{php(orderNetTotal(activeOrder), true)}</b>
             </div>
             <div className="kv">
               <span>Total Cost</span>
@@ -1449,8 +1453,8 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
             </div>
             <div className="kv">
               <span>Profit</span>
-              <b className={Number(activeOrder.total) >= Number(activeOrder.cost) ? 'positive' : 'negative'}>
-                {php(Number(activeOrder.total) - Number(activeOrder.cost), true)}
+              <b className={orderProfit(activeOrder) >= 0 ? 'positive' : 'negative'}>
+                {php(orderProfit(activeOrder), true)}
               </b>
             </div>
 

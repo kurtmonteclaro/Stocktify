@@ -1,7 +1,7 @@
 'use client'
 import {useMemo,useState} from 'react'
 import {Archive,ArrowDownToLine,ArrowRight,ArrowUpFromLine,Boxes,Copy,FileSpreadsheet,Image as ImageIcon,Layers3,Lock,Package,PackagePlus,Pencil,Plus,RotateCcw,TriangleAlert,Unlock,Wallet,ShoppingBag,TrendingUp,CircleDollarSign} from 'lucide-react'
-import {type Ctx,type Row,Empty,Field,ProductIcon,SearchBox,SectionTitle,csv,download,php,Status} from './shared'
+import {type Ctx,type Row,Empty,Field,ProductIcon,SearchBox,SectionTitle,csv,download,orderNetTotal,orderProfit,php,Status} from './shared'
 import {Dialog} from './ui/dialog'
 import {Button} from './ui/button'
 import {Form,Run,val,cents} from './forms'
@@ -371,7 +371,7 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search
   }
  }
 
- const metrics=[['Available inventory',String(availableStock.length),Boxes],['Total purchases',php(purchases.reduce((n,o)=>n+o.net_revenue,0)),ShoppingBag],['Total sales',php(sales.reduce((n,o)=>n+o.total,0)),Wallet],['Actual profit',php(sales.reduce((n,o)=>n+o.total-o.cost,0)),TrendingUp]] as const
+ const metrics=[['Available inventory',String(availableStock.length),Boxes],['Total purchases',php(purchases.reduce((n,o)=>n+o.net_revenue,0)),ShoppingBag],['Total sales',php(sales.reduce((n,o)=>n+orderNetTotal(o),0),true),Wallet],['Actual profit',php(sales.reduce((n,o)=>n+orderProfit(o),0),true),TrendingUp]] as const
  return <><SectionTitle title="My inventory" subtitle="Manage your stock directly in the built-in spreadsheet/notepad, set default selling prices, and flag defective items for Admin replacement or refund."><Button variant="default" onClick={()=>go('Buy Stock')}><ShoppingBag size={15}/>Buy stock</Button><Button disabled={!filteredStock.length} onClick={()=>csv('stockpulse-my-inventory.csv',filteredStock.map(i=>({product:i.product_name,game:i.game,category:i.category,subtype:i.subtype,code:i.secret||'',status:i.state.toUpperCase(),notes:i.notes||'',cost_php:Number(i.price||0)/100,order_id:i.order_id})))}><FileSpreadsheet size={15}/>Export Excel / CSV</Button><Button disabled={!filteredStock.length} onClick={async()=>{await navigator.clipboard.writeText(notepadText);toast('Stock list copied')}}><Copy size={15}/>Copy list</Button></SectionTitle><div className="metrics">{metrics.map(([l,v,i],k)=><Metric key={l} label={l} value={v} foot="All time" icon={i} color={['var(--accent)','var(--muted)','var(--text-secondary)','var(--good)'][k]} index={k} values={[]}/>)}</div>
  <section className="panel" style={{marginBottom:17}}>
   <div className="panelheader"><div><h2><Boxes/>Categorized stock (Game → Category → Sub-type)</h2><p>Set default selling prices and delivery instructions per item to auto-fill Customer POs</p></div><span className="countpill">{productMap.size}</span></div>
@@ -544,5 +544,5 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search
    </div>
   )}
   {!d.stock.length&&<Empty>Your confirmed purchased stock will appear here once approved by the admin.</Empty>}
- </section><section className="panel formpanel" style={{marginTop:17}}><h2><CircleDollarSign/>Estimated profit</h2><strong className="tabular">{php(pending.reduce((n,o)=>n+o.total-o.cost,0))}</strong><p>From open customer orders</p><h2>Recent orders</h2>{d.orders.slice(0,4).map(o=><button className="listrow" key={o.id} onClick={()=>openOrder(o.id)}>{o.product_name}<span>{o.order_number?`Order #${o.order_number}`:o.id}</span><b className="tabular">{php(o.total)}</b></button>)}</section></>
+ </section><section className="panel formpanel" style={{marginTop:17}}><h2><CircleDollarSign/>Estimated profit</h2><strong className="tabular">{php(pending.reduce((n,o)=>n+orderProfit(o),0),true)}</strong><p>From open customer orders</p><h2>Recent orders</h2>{d.orders.slice(0,4).map(o=><button className="listrow" key={o.id} onClick={()=>openOrder(o.id)}>{o.product_name}<span>{o.order_number?`Order #${o.order_number}`:o.id}</span><b className="tabular">{php(orderNetTotal(o),true)}</b></button>)}</section></>
 }

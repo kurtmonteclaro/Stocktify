@@ -155,7 +155,7 @@ export async function releaseCustomerOrder(q:Query,owner:string,id:string,ref=''
   }else{
    await q.query("update reseller_inventory set state='Sold' where customer_order=$1",[id])
   }
-  await q.query('insert into transactions(owner_id,customer_id,revenue,cost) select $1,$2,$3,cost from customer_order_items where order_id=$2 on conflict(customer_id) do nothing',[owner,id,o.total])
+  await q.query('insert into transactions(owner_id,customer_id,revenue,cost) select $1,$2,greatest(0,price*qty-$3),cost from customer_order_items where order_id=$2 on conflict(customer_id) do nothing',[owner,id,Number(o.discount||0)])
   await notify(q,owner,'Order paid · code released for delivery',id)
   if(o.customer_id)await notify(q,o.customer_id,'Order is now delivering',id)
  }
@@ -203,7 +203,7 @@ export async function customerStatus(q:Query,owner:string,id:string,status:'Paid
  if(status==='Completed'){
   if(seller.role==='ADMIN')await q.query("update inventory_items set state='Sold' where customer_order=$1",[id])
   else await q.query("update reseller_inventory set state='Sold' where customer_order=$1",[id])
-  await q.query('insert into transactions(owner_id,customer_id,revenue,cost) select $1,$2,$3,cost from customer_order_items where order_id=$2 on conflict(customer_id) do nothing',[owner,id,o.total])
+  await q.query('insert into transactions(owner_id,customer_id,revenue,cost) select $1,$2,greatest(0,price*qty-$3),cost from customer_order_items where order_id=$2 on conflict(customer_id) do nothing',[owner,id,Number(o.discount||0)])
   await notify(q,owner,'Customer order completed',id)
   if(o.customer_id)await notify(q,o.customer_id,'Order completed',id)
  }

@@ -1,23 +1,11 @@
 'use client'
 import {useCallback,useEffect,useMemo,useState} from 'react'
-import {AlertTriangle,ArrowDownToLine,CheckCircle2,ChevronLeft,ChevronRight,Copy,CreditCard,Download,ExternalLink,FileText,Image as ImageIcon,Plus,QrCode,RefreshCw,ScanLine,Settings2,ShoppingCart,StickyNote} from 'lucide-react'
+import {AlertTriangle,ArrowDownToLine,CheckCircle2,ChevronLeft,ChevronRight,Copy,Download,ExternalLink,FileText,Image as ImageIcon,Plus,QrCode,RefreshCw,Settings2,ShoppingCart,StickyNote} from 'lucide-react'
 import {Button} from './ui/button'
 import {Dialog} from './ui/dialog'
 import {Form,Run,val} from './forms'
-import {CollapsibleGameGroups} from './collapsible-games'
 import {ItemGalleryDialog,copyImageToClipboard} from './gallery'
-import {type Ctx,type Row,Brand,Empty,Field,ProductIcon,SectionTitle,SearchBox,Status,csv,date,download,orderNetTotal,orderProfit,php,receipt,upload,timestamp} from './shared'
-
-const ADMIN_METHODS = ['GCash', 'Maya', 'MariBank', 'Metrobank'] as const
-
-function statusLabel(o: Row) {
-  if (o.kind === 'Purchase') {
-    if (o.status === 'Pending' || o.status === 'Awaiting Payment') return 'Pending Payment'
-    if (o.status === 'Pending Verification') return 'Waiting for Admin Payment Verification'
-    if (o.status === 'Completed') return 'Confirmed'
-  }
-  return o.status
-}
+import {type Ctx,type Row,Brand,Empty,Field,ProductIcon,SectionTitle,SearchBox,Status,csv,date,download,isUnpaid,needsVerification,orderNetTotal,orderProfit,php,receipt,statusLabel,upload,timestamp} from './shared'
 
 function formatDeliveryCopy(card: Row) {
   const codeText = Array.isArray(card.codes) ? card.codes.join('\n') : String(card.codes || '—')
@@ -116,13 +104,13 @@ export function Orders(ctx: Ctx & { view: string; owner?: string }) {
   const base = d.orders.filter(
     (o) =>
       (!ctx.owner || o.owner_id === ctx.owner) &&
-      (view !== 'Transactions' || isReseller || o.payment_status === 'Paid' || o.status === 'Refunded'),
+      (view !== 'Transactions' || isReseller || o.payment_status === 'Paid' || isUnpaid(o) || o.status === 'Refunded'),
   )
-  const awaitingCount = base.filter((o) => o.status === 'Pending Verification').length
+  const awaitingCount = base.filter(needsVerification).length
   const pendingPayCount = base.filter((o) => ['Pending', 'Awaiting Payment', 'Waiting for Payment'].includes(o.status)).length
   const tabFiltered = base.filter((o) => {
     if (view === 'Transactions' || tab === 'all') return true
-    if (tab === 'verify') return o.status === 'Pending Verification'
+    if (tab === 'verify') return needsVerification(o)
     if (tab === 'pending') return ['Pending', 'Awaiting Payment', 'Waiting for Payment'].includes(o.status)
     if (tab === 'completed') return ['Completed', 'Delivering'].includes(o.status)
     if (tab === 'closed') return ['Cancelled', 'Failed', 'Expired', 'Refunded'].includes(o.status)
@@ -131,7 +119,7 @@ export function Orders(ctx: Ctx & { view: string; owner?: string }) {
   const list = tabFiltered
     .filter(
       (o) =>
-        (status === 'All statuses' || o.status === status) &&
+        (status === 'All statuses' || statusLabel(o) === status) &&
         [o.id, o.order_number ? `Order #${o.order_number}` : '', o.product_name, o.buyer, o.reference]
           .join(' ')
           .toLowerCase()
@@ -226,9 +214,9 @@ export function Orders(ctx: Ctx & { view: string; owner?: string }) {
               P(0)
             }}
           >
-            {['All statuses', ...new Set(base.map((o) => o.status))].map((v) => (
+            {['All statuses', ...new Set(base.map(statusLabel))].map((v) => (
               <option key={v} value={v}>
-                {v === 'All statuses' ? v : v === 'Pending Verification' ? 'Waiting for Admin Payment Verification' : v}
+                {v}
               </option>
             ))}
           </select>
@@ -300,7 +288,7 @@ export function Orders(ctx: Ctx & { view: string; owner?: string }) {
                   )}
                   {admin && view === 'Orders' && (
                     <td onClick={(e) => e.stopPropagation()}>
-                      {o.status === 'Pending Verification' ? (
+                      {needsVerification(o) ? (
                         <Button size="sm" variant="default" onClick={() => openOrder(o.id)}>
                           <CheckCircle2 size={13} /> Verify
                         </Button>
@@ -482,331 +470,7 @@ export function Orders(ctx: Ctx & { view: string; owner?: string }) {
   )
 }
 
-function BuyStockFlow(ctx: Ctx & { selected?: string }) {
-  const { d, act, openOrder } = ctx
-  const [game, G] = useState('')
-  const [cat, C] = useState('')
-  const [id, I] = useState(ctx.selected || '')
-  const [qty, Q] = useState(1)
-  const [method, M] = useState<string>('GCash')
-  const [adminQrUrl, setAdminQrUrl] = useState('')
-  const [qrDialog, R] = useState('')
-  const [request, K] = useState(() => crypto.randomUUID())
-
-  const products = d.products.filter((p) => p.available > 0)
-  const list = products.filter((p) => (!game || p.game === game) && (!cat || p.category === cat))
-  const p = list.find((r) => r.id === id) || list[0]
-  const max = p?.available || 0
-  const unit = p?.price || 0
-  const total = unit * qty
-
-  const merchantChannels = d.merchantQrChannels || []
-  const matchedChannel = merchantChannels.find((c) => c.label.toLowerCase() === method.toLowerCase())
-
-  useEffect(() => {
-    let live = true
-    async function loadQr() {
-      if (matchedChannel?.qr_path) {
-        const r = await fetch('/api/action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ op: 'qrChannelUrl', input: { id: matchedChannel.id } }),
-        })
-        if (r.ok && live) {
-          const data = await r.json()
-          setAdminQrUrl(data.url || '')
-          return
-        }
-      }
-      if (method === 'GCash' && d.merchant.enabled && d.merchant.gcash_qr) {
-        const r = await fetch('/api/action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ op: 'qr', input: { recipient: 'merchant', type: 'gcash' } }),
-        })
-        if (r.ok && live) {
-          const data = await r.json()
-          setAdminQrUrl(data.url || '')
-          return
-        }
-      }
-      if (method === 'Metrobank' && d.merchant.enabled && d.merchant.bank_qr) {
-        const r = await fetch('/api/action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ op: 'qr', input: { recipient: 'merchant', type: 'bank' } }),
-        })
-        if (r.ok && live) {
-          const data = await r.json()
-          setAdminQrUrl(data.url || '')
-          return
-        }
-      }
-      if (live) setAdminQrUrl('')
-    }
-    loadQr().catch(() => {
-      if (live) setAdminQrUrl('')
-    })
-    return () => {
-      live = false
-    }
-  }, [method, matchedChannel, d.merchant.enabled, d.merchant.gcash_qr, d.merchant.bank_qr])
-
-  const accountDetails = matchedChannel
-    ? [matchedChannel.account_name, matchedChannel.account_number].filter(Boolean).join(' · ')
-    : method === 'GCash'
-      ? [d.merchant.gcash_name, d.merchant.gcash_number].filter(Boolean).join(' · ')
-      : method === 'Metrobank'
-        ? [d.merchant.bank_name, d.merchant.bank_account, d.merchant.bank_number].filter(Boolean).join(' · ')
-        : ''
-
-  return (
-    <>
-      <SectionTitle
-        title="Buy stock"
-        subtitle="Select available admin stock, scan the Admin QR for GCash, Maya, MariBank, or Metrobank, and finalize for verification."
-      />
-      <div className="stepper" aria-label="Buying stock steps" style={{ marginBottom: 18 }}>
-        <span className="active">
-          <b>1</b> Input Item &amp; Quantity
-        </span>
-        <span className="active">
-          <b>2</b> Select Admin QR Method
-        </span>
-        <span>
-          <b>3</b> Waiting for Admin Verification
-        </span>
-      </div>
-
-      <section className="panel" style={{ marginBottom: 17 }}>
-        <div className="panelheader">
-          <div>
-            <h2>
-              <ShoppingCart /> Available admin stock
-            </h2>
-            <p>Only products currently in stock are shown</p>
-          </div>
-          <span className="countpill">{list.length}</span>
-        </div>
-        <div className="toolbar">
-          <select aria-label="Filter game" value={game} onChange={(e) => G(e.target.value)}>
-            <option value="">All games</option>
-            {[...new Set(products.map((r) => r.game))].map((x) => (
-              <option key={x}>{x}</option>
-            ))}
-          </select>
-          <select aria-label="Filter category" value={cat} onChange={(e) => C(e.target.value)}>
-            <option value="">All categories</option>
-            {[...new Set(products.map((r) => r.category))].map((x) => (
-              <option key={x}>{x}</option>
-            ))}
-          </select>
-        </div>
-        <CollapsibleGameGroups
-          items={list}
-          getGame={(r) => r.game}
-          getAvailable={(r) => Number(r.available || 0)}
-          getSubtypeKey={(r) => `${r.category}::${r.subtype}`}
-          emptyText="No products are currently in stock."
-          renderBody={(group) => (
-            <div className="tablewrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Category → Sub-type</th>
-                    <th>Available</th>
-                    <th>Unit price</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {group.items.map((r) => (
-                    <tr
-                      key={r.id}
-                      className={p?.id === r.id ? 'selectedrow' : ''}
-                      onClick={() => {
-                        I(r.id)
-                        Q(Math.max(1, Number(r.min_units || 1)))
-                      }}
-                    >
-                      <td>
-                        <div className="productcell">
-                          <ProductIcon name={r.name} />
-                          <span>
-                            <b>{r.name}</b>
-                            <small>
-                              {r.category} → {r.subtype}
-                            </small>
-                          </span>
-                        </div>
-                      </td>
-                      <td className="amount">{r.available}</td>
-                      <td className="amount">{php(r.price, true)}</td>
-                      <td>
-                        <Button
-                          size="sm"
-                          variant={p?.id === r.id ? 'default' : 'outline'}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            I(r.id)
-                            Q(Math.max(1, Number(r.min_units || 1)))
-                          }}
-                        >
-                          {p?.id === r.id ? 'Selected' : 'Buy'}
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        />
-      </section>
-
-      <div className="commercegrid">
-        <section className="panel formpanel">
-          <h2>
-            <ShoppingCart /> Checkout &amp; payment method
-          </h2>
-          {d.user.pre_approved && (
-            <p className="notice" style={{ marginBottom: 14 }}>
-              <b>Pre-approved reseller:</b> Your stock orders are automatically confirmed and transferred into your inventory upon checkout.
-            </p>
-          )}
-          <Form
-            label={d.user.pre_approved ? 'Place & auto-confirm order' : 'Finalize order for Admin Verification'}
-            run={async (f) => {
-              if (!p) throw Error('Select an available product.')
-              const file = f.get('proof') as File
-              const proofPath = file?.size ? await upload(file, 'proof') : ''
-              const reference = val(f, 'reference')
-              const result = await act(
-                'buy',
-                {
-                  product: p.id,
-                  qty,
-                  method,
-                  request,
-                  finalize: method !== 'QR Ph',
-                  ...(reference ? { reference } : {}),
-                  ...(proofPath ? { proof: proofPath } : {}),
-                },
-                d.user.pre_approved
-                  ? 'Order auto-confirmed · Stock transferred to your inventory'
-                  : 'Order submitted · Waiting for Admin Payment Verification',
-              )
-              K(crypto.randomUUID())
-              openOrder(result.id)
-            }}
-          >
-            <Field label="Selected item" wide>
-              <select
-                required
-                value={p?.id || ''}
-                onChange={(e) => {
-                  I(e.target.value)
-                  Q(1)
-                }}
-              >
-                {!list.length && <option value="">No stock available</option>}
-                {list.map((r) => (
-                  <option value={r.id} key={r.id}>
-                    {r.name} ({r.game} · {r.available} avail)
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label={`Quantity · min ${p?.min_units||1} / max ${Math.min(max||1,p?.max_units||5000)} (${max} avail)`}>
-              <input type="number" min={p?.min_units||1} max={Math.min(max||1,p?.max_units||5000)} value={qty || ''} required onChange={(e) => Q(Number(e.target.value))} />
-            </Field>
-            <Field label="Unit price">
-              <input readOnly value={php(unit, true)} />
-            </Field>
-            <Field label="Admin payment method" wide>
-              <div className="method-pills" role="radiogroup" aria-label="Admin payment method">
-                {[...ADMIN_METHODS, ...(d.paymongoEnabled ? ['QR Ph'] : [])].map((m) => (
-                  <button
-                    type="button"
-                    key={m}
-                    className={method === m ? 'active' : ''}
-                    onClick={() => M(m)}
-                  >
-                    {m}
-                  </button>
-                ))}
-              </div>
-            </Field>
-            <Field label="Payment reference (optional — or submit after scan)" wide>
-              <input name="reference" placeholder="e.g. GCash / Maya / Bank transfer reference number" />
-            </Field>
-            <Field label="Proof of payment screenshot (optional)" wide>
-              <input type="file" name="proof" accept="image/png,image/jpeg,image/webp" />
-            </Field>
-          </Form>
-        </section>
-
-        <section className="panel formpanel summarycard">
-          <h2>
-            <CreditCard /> Order summary &amp; Admin QR
-          </h2>
-          <div className="kv">
-            <span>Item</span>
-            <b>{p?.name || '—'}</b>
-          </div>
-          <div className="kv">
-            <span>Quantity</span>
-            <b>{qty}</b>
-          </div>
-          <div className="kv">
-            <span>Unit price</span>
-            <b>{php(unit, true)}</b>
-          </div>
-          <div className="kv">
-            <span>Payment method</span>
-            <b>{method}</b>
-          </div>
-          <div className="kv total">
-            <span>Total</span>
-            <b>{php(total, true)}</b>
-          </div>
-
-          <div className="qrbox">
-            <small>Admin {method} QR code</small>
-            {adminQrUrl ? (
-              <>
-                <img className="paymentqr" src={adminQrUrl} alt={`Admin ${method} QR code`} />
-                {accountDetails && <p>{accountDetails}</p>}
-                {(matchedChannel?.instructions || d.merchant.instructions) && (
-                  <p>{matchedChannel?.instructions || d.merchant.instructions}</p>
-                )}
-                <div className="actionbar" style={{ justifyContent: 'center' }}>
-                  <a className="btn outline" href={adminQrUrl} download={`admin-${method.toLowerCase()}-qr.png`}>
-                    <Download size={14} /> Download QR
-                  </a>
-                  <Button onClick={() => R(adminQrUrl)}>
-                    <ScanLine size={14} /> Enlarge
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <p>
-                No Admin {method} QR uploaded yet. You can still finalize the order for Admin review, or ask the admin to upload the {method} QR in Settings.
-              </p>
-            )}
-          </div>
-        </section>
-      </div>
-      {qrDialog && (
-        <Dialog title={`Admin ${method} QR`} close={() => R('')}>
-          <img className="paymentqr" alt="Admin payment QR" src={qrDialog} />
-        </Dialog>
-      )}
-    </>
-  )
-}
-
-function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
+export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
   const { d, act, go, toast } = ctx
   const isAdmin = d.user.role === 'ADMIN'
   const available = d.stock.filter((s) => s.state === 'Available')
@@ -1427,10 +1091,6 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
     )
 }
 
-export function Checkout(ctx: Ctx & { customer: boolean; selected?: string }) {
-  return ctx.customer ? <CustomerPOFlow {...ctx} /> : <BuyStockFlow {...ctx} />
-}
-
 export function OrderDetail(ctx: Ctx & { o: Row; close: () => void }) {
   const { d, o, act, refresh, close, toast } = ctx
   const [extra, X] = useState<Row>({})
@@ -1529,7 +1189,8 @@ export function OrderDetail(ctx: Ctx & { o: Row; close: () => void }) {
     await act(op, { id: o.id, ...input }, 'Order updated')
     C(false)
   }
-  const step = o.status === 'Completed' ? 3 : o.status === 'Pending Verification' ? 2 : ['Pending', 'Awaiting Payment'].includes(o.status) ? 1 : 0
+  const unpaid = isUnpaid(o)
+  const step = unpaid ? 2 : o.status === 'Completed' ? 3 : o.status === 'Pending Verification' ? 2 : ['Pending', 'Awaiting Payment'].includes(o.status) ? 1 : 0
 
   return (
     <Dialog title={pending && (purchase || isShop) ? 'Payment details' : 'Order details'} close={close}>
@@ -1543,7 +1204,7 @@ export function OrderDetail(ctx: Ctx & { o: Row; close: () => void }) {
       </div>
       {purchase && step > 0 && (
         <div className="stepper" aria-label="Order progress">
-          {(['Pending Payment', 'Waiting for Admin Verification', 'Confirmed'] as const).map((label, i) => (
+          {(['Pending Payment', unpaid ? 'Admin checking payment' : 'Waiting for Admin Verification', 'Paid'] as const).map((label, i) => (
             <span key={label} className={step > i + 1 ? 'done' : step === i + 1 ? 'active' : ''}>
               <b>{i + 1}</b>
               {label}
@@ -1554,6 +1215,16 @@ export function OrderDetail(ctx: Ctx & { o: Row; close: () => void }) {
       {error && (
         <p role="alert" className="formerror">
           {error}
+        </p>
+      )}
+      {unpaid && (
+        <p className="notice buywarning">
+          <AlertTriangle size={15} />
+          <span>
+            {admin
+              ? 'The codes were already delivered. Check that the payment arrived, then confirm it.'
+              : 'Your codes are delivered. This order stays unpaid until the admin confirms your payment.'}
+          </span>
         </p>
       )}
       {card && <DeliveryCard card={card} toast={toast} />}
@@ -1629,7 +1300,7 @@ export function OrderDetail(ctx: Ctx & { o: Row; close: () => void }) {
       )}
       {pending && purchase && !auto && !admin && (
         <Form
-          label="Submit for Admin Verification"
+          label={d.user.pre_approved && !d.orders.some(isUnpaid) ? "I've paid" : 'Submit for Admin Verification'}
           run={async (f) => {
             const file = f.get('file') as File
             const path = file?.size ? await upload(file, 'proof') : ''
@@ -1660,10 +1331,10 @@ export function OrderDetail(ctx: Ctx & { o: Row; close: () => void }) {
           </a>
         </div>
       )}
-      {purchase && !auto && ['Pending', 'Awaiting Payment', 'Pending Verification'].includes(o.status) && admin && (
+      {purchase && !auto && (unpaid || ['Pending', 'Awaiting Payment', 'Pending Verification'].includes(o.status)) && admin && (
         <div className="actionbar">
           <Button variant="default" onClick={() => C(true)}>
-            <CheckCircle2 size={14} /> {o.status === 'Pending Verification' ? 'Approve & transfer stock' : 'Pre-confirm & transfer stock'}
+            <CheckCircle2 size={14} /> {unpaid ? 'Payment received' : o.status === 'Pending Verification' ? 'Approve & transfer stock' : 'Pre-confirm & transfer stock'}
           </Button>
           {o.status === 'Pending Verification' && <Run run={() => change('reject')}>Reject payment</Run>}
         </div>
@@ -1671,10 +1342,13 @@ export function OrderDetail(ctx: Ctx & { o: Row; close: () => void }) {
       {confirm && (
         <div className="notice">
           <p>
-            Confirm that {php(o.total, true)} reached the receiving account for reference <b>{o.reference || '—'}</b>. Confirming will immediately transfer {o.qty} {o.qty === 1 ? 'unit' : 'units'} into {o.buyer}&apos;s inventory.
+            Confirm that {php(o.total, true)} reached the receiving account for reference <b>{o.reference || '—'}</b>.{' '}
+            {unpaid
+              ? 'The order will then be marked PAID - COMPLETED.'
+              : `Confirming will immediately transfer ${o.qty} ${o.qty === 1 ? 'unit' : 'units'} into ${o.buyer}'s inventory.`}
           </p>
           <Run primary run={() => change('approve')}>
-            Confirm receipt and transfer stock
+            {unpaid ? 'Confirm payment' : 'Confirm receipt and transfer stock'}
           </Run>
         </div>
       )}

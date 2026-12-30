@@ -1,13 +1,15 @@
 'use client'
 import {useCallback,useEffect,useRef,useState} from 'react'
 import {AlertTriangle,ArrowLeftRight,BarChart3,Bell,Boxes,CalendarDays,Check,CheckCircle2,ChevronRight,ChevronsUpDown,ClipboardList,FilePlus2,LayoutDashboard,LogOut,Menu,PackagePlus,PanelLeft,Settings as Gear,ShieldCheck,ShoppingBag,Store,UsersRound,X} from 'lucide-react'
-import {type Data,type Ctx,Brand,Empty,date} from './shared'
+import {type Data,type Ctx,Brand,Empty,date,needsVerification} from './shared'
 import {Dashboard} from './dashboard'
 import {Inventory,Restock} from './inventory'
-import {OrderDetail,Orders,Checkout} from './orders'
+import {CustomerPOFlow,OrderDetail,Orders} from './orders'
+import {BuyStockDialog} from './buy-stock'
 import {CustomerShop} from './shop'
 import {ResellerHome} from './reseller-home'
 import {Settings,Resellers,Reports} from './manage'
+import {PaymentPanel} from './payment-panel'
 import {DefectiveLog} from './defective'
 import {ChatWidget} from './chat'
 import {Dialog} from './ui/dialog'
@@ -19,15 +21,15 @@ const reseller=[['Workspace',[['Overview',LayoutDashboard],['Manage Inventory',B
 const customerNav=[['Shop',[['Shop',ShoppingBag],['My Orders',ClipboardList]]],['Preferences',[['Settings',Gear]]]] as const
 const VIEW_ALIAS:Record<string,string>={Inventory:'Manage Inventory','Buy Stock':'Buy Stocks','Customer PO':'Purchase Order',Orders:'Transactions'}
 export function Workspace({initial}:{initial:Data}){
- const [d,D]=useState(initial),role=d.user.role,admin=role==='ADMIN',isCustomer=role==='CUSTOMER',nav=admin?groups:isCustomer?customerNav:reseller,home=admin?'Restock':isCustomer?'Shop':'Overview',[view,V]=useState(home),[pid,P]=useState(''),[order,O]=useState(''),[drawer,S]=useState(false),[notif,N]=useState(false),[msg,T]=useState(''),[verifySlide,setVerifySlide]=useState<{title:string,body:string,orderId:string}|null>(null),[verifiedPopup,setVerifiedPopup]=useState<{title:string,body:string,orderId:string}|null>(null)
+ const [d,D]=useState(initial),role=d.user.role,admin=role==='ADMIN',isCustomer=role==='CUSTOMER',nav=admin?groups:isCustomer?customerNav:reseller,home=admin?'Restock':isCustomer?'Shop':'Overview',[view,V]=useState(home),[pid,P]=useState(''),[order,O]=useState(''),[drawer,S]=useState(false),[notif,N]=useState(false),[msg,T]=useState(''),[paymentAlert,setPaymentAlert]=useState(0),[verifiedPopup,setVerifiedPopup]=useState<{title:string,body:string,orderId:string}|null>(null)
  const timer=useRef<ReturnType<typeof setTimeout>|null>(null)
  const seenNotifIds=useRef<Set<string>>(new Set(initial.notifications.map((n:any)=>n.id)))
  const toast=useCallback((message:string)=>{T(message);if(timer.current)clearTimeout(timer.current);timer.current=setTimeout(()=>T(''),4200)},[])
  const handleIncomingNotif=useCallback((n:any)=>{
   const title=String(n?.title||''),body=String(n?.body||'')
   const oid=body.match(/SP-\d{8}-\d+/)?.[0]||''
-  if(admin&&['New order awaiting verification','New reseller order','Manual payment awaiting approval','Order shared in chat for approval'].includes(title)){
-   setVerifySlide({title,body,orderId:oid})
+  if(admin&&['New order awaiting verification','Pre-approved order delivered · verify payment','Manual payment awaiting approval','Order shared in chat for approval'].includes(title)){
+   setPaymentAlert(n=>n+1);toast(`${title} · ${body}`)
   }else if(role==='RESELLER'&&title==='Payment successful · stock delivered'){
    setVerifiedPopup({title,body,orderId:oid})
   }else{
@@ -48,7 +50,7 @@ export function Workspace({initial}:{initial:Data}){
   return()=>{void sb.removeChannel(ch);clearInterval(poll)}
  },[admin,d.user.id,refresh,handleIncomingNotif])
  const act=async(op:string,input:unknown={},message?:string)=>{const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,input})});const result=await r.json();if(!r.ok)throw Error(result.error);if(!['codes','qr','payment','resellerQr','qrChannelUrl','deliveryCard','galleryImageUrl','chatSearch'].includes(op))await refresh();if(message)toast(message);return result}
- const ctx:Ctx={d,act,go,toast,refresh,openOrder:id=>O(id)},selected=d.orders.find(o=>o.id===order),unread=d.notifications.filter(n=>!n.seen).length,initials=d.user.name.split(' ').slice(0,2).map((n:string)=>n[0]).join('').toUpperCase(),pending=d.orders.filter(o=>o.status==='Pending Verification').length,pendingDefective=(d.defectiveReports||[]).filter(r=>r.status==='Pending').length
+ const ctx:Ctx={d,act,go,toast,refresh,openOrder:id=>O(id)},selected=d.orders.find(o=>o.id===order),unread=d.notifications.filter(n=>!n.seen).length,initials=d.user.name.split(' ').slice(0,2).map((n:string)=>n[0]).join('').toUpperCase(),pending=d.orders.filter(needsVerification).length,pendingDefective=(d.defectiveReports||[]).filter(r=>r.status==='Pending').length
  const roleTitle=admin?'Admin':isCustomer?'Customer':'Reseller'
  return <div className="shell">{drawer&&<button aria-label="Close navigation" className="scrim" onClick={()=>S(false)}/>}<aside className={'sidebar '+(drawer?'open':'')}><div className="brandrow"><button aria-label="StockPulse home" onClick={()=>go(home)}><Brand/></button><button aria-label="Close navigation" className="mobileonly ghost" onClick={()=>S(false)}><X size={18}/></button></div><div className="workspaceid"><span className="workspaceicon"><Store size={17}/></span><div><strong>{admin?'Admin workspace':isCustomer?'Customer shop':'Reseller workspace'}</strong><small>{admin?'Merchant console':isCustomer?'Marketplace buyer':(d.user.store_name||'Reseller console')}</small></div></div>
  <nav>{nav.map(([title,links])=><div className="navgroup" key={title}><div className="navcaption">{title}</div>{links.map(([name,Icon])=><button className={'navitem '+(view===name?'current':'')} key={name} aria-current={view===name?'page':undefined} onClick={()=>go(name)}><Icon size={17} strokeWidth={1.65}/><span>{name}</span>{name==='Orders'&&pending>0&&<em>{pending}</em>}{name==='Defective'&&pendingDefective>0&&<em>{pendingDefective}</em>}</button>)}</div>)}</nav><div className="sidefoot"><div className="environment"><i/>Connected workspace</div><button className="profilebtn" onClick={()=>go('Settings')}><span className="avatar">{initials}</span><span><b>{d.user.name}</b><small>{admin?'Administrator':roleTitle}</small></span><ChevronsUpDown size={14}/></button><button className="navitem" onClick={async()=>{await fetch('/api/auth/logout',{method:'POST'});location.assign('/login')}}><LogOut size={15} strokeWidth={1.7}/><span>Sign out</span></button></div></aside>
@@ -56,22 +58,12 @@ export function Workspace({initial}:{initial:Data}){
  <main id="main" className="content">{d.user.suspended&&<p className="notice">This account is suspended. Contact the administrator to restore transactions.</p>}
  {admin&&pending>0&&view!=='Orders'&&<div className="order-alert" role="status"><span><Bell size={14}/><b>{pending}</b> {pending===1?'reseller order is':'reseller orders are'} waiting for payment verification.</span><Button size="sm" variant="default" onClick={()=>go('Orders')}>Review orders</Button></div>}
  {admin&&pendingDefective>0&&view!=='Defective'&&<div className="order-alert" role="status"><span><AlertTriangle size={14}/><b>{pendingDefective}</b> defective {pendingDefective===1?'item report is':'item reports are'} awaiting replacement or supplier refund.</span><Button size="sm" variant="default" onClick={()=>go('Defective')}>Review defective</Button></div>}
- {view==='Overview'?<ResellerHome {...ctx}/>:view==='Shop'?<CustomerShop {...ctx}/>:view==='Dashboard'?<Dashboard {...ctx}/>:view==='Inventory'||view==='Manage Inventory'?<Inventory {...ctx}/>:view==='Restock'?<Restock key={pid} {...ctx} selected={pid}/>:view==='Defective'?<DefectiveLog {...ctx}/>:view==='Orders'||view==='My Orders'||view==='Transactions'?<Orders key={view} {...ctx} view={view}/>:view==='Resellers'?<Resellers {...ctx}/>:view==='Reports'?<Reports {...ctx}/>:view==='Settings'?<Settings {...ctx} showSheet={pid==='sheet'}/>:<Checkout key={view+pid} {...ctx} customer={view==='Customer PO'||view==='Purchase Order'} selected={pid}/>}
+ {view==='Overview'||view==='Buy Stocks'?<><ResellerHome {...ctx}/>{view==='Buy Stocks'&&<BuyStockDialog key={pid} {...ctx} selected={pid} close={()=>go('Overview')}/>}</>:view==='Shop'?<CustomerShop {...ctx}/>:view==='Dashboard'?<Dashboard {...ctx}/>:view==='Inventory'||view==='Manage Inventory'?<Inventory {...ctx}/>:view==='Restock'?<Restock key={pid} {...ctx} selected={pid}/>:view==='Defective'?<DefectiveLog {...ctx}/>:view==='Orders'||view==='My Orders'||view==='Transactions'?<Orders key={view} {...ctx} view={view}/>:view==='Resellers'?<Resellers {...ctx}/>:view==='Reports'?<Reports {...ctx}/>:view==='Settings'?<Settings {...ctx} showSheet={pid==='sheet'}/>:<CustomerPOFlow key={view+pid} {...ctx} selected={pid}/>}
  <footer className="footer"><span>StockPulse</span><span>Asia/Manila <i/> PHP</span></footer></main></div>
  <nav className="bottomnav">{nav[0][1].map(([v,I])=><button className={view===v?'current':''} onClick={()=>go(v)} key={v}><I size={18}/>{v}</button>)}</nav>
  {notif&&<Dialog title="Notifications" close={()=>N(false)}><div className="notificationbar"><span>{unread} unread</span><Button size="sm" disabled={!unread} onClick={()=>act('seen',{},'Notifications marked as read').catch(e=>toast(e.message))}><Check size={13}/>Mark all read</Button></div>{d.notifications.length?d.notifications.map(n=>{const match=String(n.body||'').match(/SP-\d{8}-\d+/);const oid=match?.[0];return <div className="notificationrow" key={n.id}><span className={'ndot '+(n.seen?'read':'')}/><div><b>{n.title}</b><p>{n.body}</p><div style={{display:'flex',alignItems:'center',gap:10,marginTop:3}}><small>{date(n.created_at,true)}</small>{oid&&<button type="button" className="textlink" onClick={()=>{N(false);O(oid)}}>Open {oid}</button>}</div></div></div>}):<Empty>No notifications yet.</Empty>}</Dialog>}
  {selected&&<OrderDetail key={selected.id} {...ctx} o={selected} close={()=>O('')}/>}
- {admin&&verifySlide&&<div className="verify-slidein" role="status" aria-live="polite">
-  <div className="verify-slidein-head">
-   <span><Bell size={14}/><b>{verifySlide.title}</b></span>
-   <button type="button" className="iconbtn ghost" aria-label="Dismiss" onClick={()=>setVerifySlide(null)}><X size={14}/></button>
-  </div>
-  <p>{verifySlide.body}</p>
-  <div className="actions">
-   {verifySlide.orderId&&<Button size="sm" variant="default" onClick={()=>{const id=verifySlide.orderId;setVerifySlide(null);O(id)}}><CheckCircle2 size={13}/>Verify payment</Button>}
-   <Button size="sm" onClick={()=>{setVerifySlide(null);go('Orders')}}>View orders</Button>
-  </div>
- </div>}
+ {admin&&<PaymentPanel {...ctx} alert={paymentAlert}/>}
  {!admin&&!isCustomer&&verifiedPopup&&<Dialog title="Order verified · Stock added" close={()=>setVerifiedPopup(null)}>
   <div style={{display:'flex',alignItems:'center',gap:10,marginBottom:12,color:'var(--good)'}}>
    <CheckCircle2 size={22}/>

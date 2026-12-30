@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {embedded,one,rows} from '../lib/db'
-import {addChatGroupMember,createChatGroup,customerOrder,deliver,dmRoomKey,refundDefective,releaseCustomerOrder,removeChatGroupMember,replaceDefective,reportDefective,reserve,saveOrderNotes,saveProduct,searchChatUsers,sendChatMessage,shopOrder,updateResellerStockItem} from '../lib/commerce'
+import {addChatGroupMember,confirmPayment,createChatGroup,customerOrder,deliver,dmRoomKey,refundDefective,releaseCustomerOrder,removeChatGroupMember,replaceDefective,reportDefective,reserve,saveOrderNotes,saveProduct,searchChatUsers,sendChatMessage,shopOrder,submitPayment,undoOrder,updateResellerStockItem} from '../lib/commerce'
 
 test('Flow 1-3: Buying Stock (Maya Admin QR) -> Saved Instructions -> 3-stage Customer PO & Delivery Card', async () => {
   const db = await embedded()
@@ -139,7 +139,7 @@ test('Flow 1-3: Buying Stock (Maya Admin QR) -> Saved Instructions -> 3-stage Cu
   )
 })
 
-test('Pre-approved reseller orders auto-confirm immediately and notify Admin', async () => {
+test('Pre-approved reseller gets stock at once but stays unpaid until Admin confirms', async () => {
   const db = await embedded()
   const admin = randomUUID()
   const reseller = randomUUID()
@@ -187,11 +187,73 @@ test('Pre-approved reseller orders auto-confirm immediately and notify Admin', a
 
   const adminNotifs = await rows(
     db,
-    "select title, body from notifications where owner_id=$1 and title='Pre-approved order auto-confirmed'",
+    "select title, body from notifications where owner_id=$1 and title='Pre-approved order delivered · verify payment'",
     [admin],
   )
   assert.equal(adminNotifs.length, 1)
   assert.ok(adminNotifs[0].body.includes(order.id))
+
+  const pay = () => one(db, 'select status, paid_at from payments where order_id=$1', [order.id])
+  const ledger = () => rows(db, 'select revenue from transactions where purchase_id=$1', [order.id])
+  assert.equal((await pay()).status, 'Unpaid')
+  assert.equal((await pay()).paid_at, null)
+  assert.equal((await ledger()).length, 0)
+
+  const confirm = () => db.tx(async (q) => confirmPayment(q, await one(q, 'select * from purchase_orders where id=$1 for update', [order.id])))
+  await confirm()
+  assert.equal((await pay()).status, 'Paid')
+  assert.equal(Number((await ledger())[0].revenue), 8000)
+  await assert.rejects(confirm(), /not awaiting confirmation/)
+  assert.equal((await ledger()).length, 1)
+})
+
+test('Buy popup holds stock while scanning, then delivers only to pre-approved resellers', async () => {
+  const db = await embedded()
+  const [admin, vip, regular] = [randomUUID(), randomUUID(), randomUUID()]
+  await db.query(
+    "insert into profiles(id,name,email,role,pre_approved) values($1,'Admin','a@test.local','ADMIN',false),($2,'VIP','v@test.local','RESELLER',true),($3,'Regular','r@test.local','RESELLER',false)",
+    [admin, vip, regular],
+  )
+  const prod = await db.tx((q) =>
+    saveProduct(q, { name: 'POE 2 Key', game: 'POE 2', category: 'Game Key', subtype: 'Key', description: '', cost: 5000, price: 8000, threshold: 0, qty: 6, raw: 'HOLD-1\nHOLD-2\nHOLD-3\nHOLD-4\nHOLD-5\nHOLD-6' }),
+  )
+  const hold = async (who: string) => (await db.tx((q) => reserve(q, who, { product: prod.id, qty: 1, method: 'GCash', request: randomUUID() }))).order
+  const owned = async (who: string) => (await rows(db, 'select 1 from reseller_inventory where owner_id=$1', [who])).length
+  const status = async (id: string) => (await one(db, 'select status from purchase_orders where id=$1', [id])).status
+
+  const a = await hold(vip)
+  const b = await hold(regular)
+  assert.equal(a.status, 'Pending')
+  assert.equal(await owned(vip), 0)
+  assert.equal((await rows(db, 'select 1 from notifications where owner_id=$1', [admin])).length, 0)
+
+  await assert.rejects(db.tx((q) => submitPayment(q, regular, a.id, '', '')), /unavailable/)
+  assert.deepEqual(await db.tx((q) => submitPayment(q, vip, a.id, '', '')), { delivered: true })
+  assert.equal(await status(a.id), 'Completed')
+  assert.equal(await owned(vip), 1)
+
+  assert.deepEqual(await db.tx((q) => submitPayment(q, regular, b.id, 'ref-1234', '')), { delivered: false })
+  assert.equal(await status(b.id), 'Pending Verification')
+  assert.equal(await owned(regular), 0)
+
+  // An unpaid delivery pauses instant delivery on both paths until Admin confirms it
+  const c = await hold(vip)
+  assert.deepEqual(await db.tx((q) => submitPayment(q, vip, c.id, '', '')), { delivered: false })
+  assert.equal(await status(c.id), 'Pending Verification')
+  const direct = await db.tx((q) => reserve(q, vip, { product: prod.id, qty: 1, method: 'GCash', request: randomUUID(), finalize: true }))
+  assert.equal(direct.autoApproved, false)
+  assert.equal(direct.order.status, 'Pending Verification')
+  assert.equal(await owned(vip), 1)
+
+  await db.tx(async (q) => confirmPayment(q, await one(q, 'select * from purchase_orders where id=$1 for update', [a.id])))
+  const again = await hold(vip)
+  assert.deepEqual(await db.tx((q) => submitPayment(q, vip, again.id, '', '')), { delivered: true })
+  assert.equal(await owned(vip), 2)
+
+  const late = await hold(vip)
+  await db.query("update purchase_orders set expires_at=now()-interval '1 minute' where id=$1", [late.id])
+  await assert.rejects(db.tx((q) => submitPayment(q, vip, late.id, '', '')), /no longer on hold/)
+  assert.equal(await owned(vip), 2)
 })
 
 test('Reseller default selling price applies to shopOrder while preserving wholesale acquisition cost', async () => {
@@ -547,4 +609,55 @@ test('Chat supports Group & Private DM and attaches pending order for Admin appr
   await db.tx((q) => removeChatGroupMember(q, admin, { groupId: grp2.id, userId: extraUser }))
   const afterRemove = await rows(db, 'select user_id from chat_group_members where group_id=$1', [grp2.id])
   assert.ok(!afterRemove.some((m) => m.user_id === extraUser))
+})
+
+test('Admin test undo returns delivered stock, removes revenue, and refuses sold or production orders', async () => {
+  const db = await embedded()
+  const [admin, vip] = [randomUUID(), randomUUID()]
+  await db.query(
+    "insert into profiles(id,name,email,role,pre_approved) values($1,'Admin','a@test.local','ADMIN',false),($2,'VIP','v@test.local','RESELLER',true)",
+    [admin, vip],
+  )
+  const prod = await db.tx((q) =>
+    saveProduct(q, { name: 'Undo Key', game: 'POE 2', category: 'Game Key', subtype: 'Key', description: '', cost: 5000, price: 8000, threshold: 0, qty: 2, raw: 'UNDO-1\nUNDO-2' }),
+  )
+  const buy = async () => (await db.tx((q) => reserve(q, vip, { product: prod.id, qty: 2, method: 'GCash', request: randomUUID(), finalize: true }))).order
+  const available = async () => (await rows(db, "select 1 from inventory_items where product_id=$1 and state='Available'", [prod.id])).length
+  const undo = (id: string) => db.tx((q) => undoOrder(q, id))
+  const confirm = (id: string) => db.tx(async (q) => confirmPayment(q, await one(q, 'select * from purchase_orders where id=$1 for update', [id])))
+
+  // Unpaid delivery: undone, stock is back, and the reseller regains instant delivery
+  const first = await buy()
+  assert.equal(await available(), 0)
+  await undo(first.id)
+  assert.equal(await available(), 2)
+  assert.equal((await rows(db, 'select 1 from reseller_inventory where owner_id=$1', [vip])).length, 0)
+  assert.equal((await one(db, 'select status from purchase_orders where id=$1', [first.id])).status, 'Cancelled')
+  await assert.rejects(undo(first.id), /Only delivered/)
+
+  // Paid order: recorded revenue goes too, and the same units can be bought again
+  const second = await buy()
+  assert.equal(second.status, 'Completed')
+  await confirm(second.id)
+  await undo(second.id)
+  assert.equal((await rows(db, 'select 1 from transactions where purchase_id=$1', [second.id])).length, 0)
+  assert.equal(await available(), 2)
+
+  // Stock already sold to a customer stays put
+  const third = await buy()
+  await db.tx((q) =>
+    customerOrder(q, vip, { request: randomUUID(), product: prod.id, qty: 1, price: 9000, discount: 0, buyer: 'Buyer', method: 'GCash', instructions: '', notes: '', stageFlow: true }),
+  )
+  await assert.rejects(undo(third.id), /already sold or reserved/)
+  assert.equal(await available(), 0)
+
+  const env = process.env as Record<string, string | undefined>
+  const before = env.NODE_ENV
+  env.NODE_ENV = 'production'
+  try {
+    await assert.rejects(undo(third.id), /only available while testing/)
+  } finally {
+    if (before === undefined) delete env.NODE_ENV
+    else env.NODE_ENV = before
+  }
 })

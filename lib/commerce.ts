@@ -51,10 +51,11 @@ export async function reserve(q:Query,owner:string,input:unknown){
  await q.query("update inventory_items set state='Reserved' where id=any($1::uuid[])",[ids])
  await q.query('insert into stock_reservations select unnest($1::uuid[]),$2',[ids,order.id])
  await q.query("insert into payments(order_id,status,reference,proof) values($1,$2,nullif($3,''),nullif($4,''))",[order.id,initialStatus,d.reference?d.reference.toUpperCase():'',d.proof||''])
- if(buyer.pre_approved&&d.method!=='QR Ph'){
-  await deliver(q,order,null)
+ // Manual orders that are not finalized only hold stock while the reseller scans the QR; submitPayment() continues from there.
+ if(!d.finalize&&['GCash','Maya','MariBank','Metrobank'].includes(d.method))return {order,fresh:true,autoApproved:false}
+ if(d.method!=='QR Ph'&&await instantDelivery(q,buyer)){
+  await deliverUnpaid(q,order,`${buyer.name} · ${d.qty}× ${p.name}`)
   const confirmed=await one(q,'select * from purchase_orders where id=$1',[order.id])
-  await notify(q,null,'Pre-approved order auto-confirmed',`${order.id} · ${buyer.name} · ${d.qty}× ${p.name}`)
   return {order:confirmed,fresh:true,autoApproved:true}
  }
  await notify(q,null,initialStatus==='Pending Verification'?'New order awaiting verification':'New reseller order',`${order.id} · ${buyer.name} · ${d.qty}× ${p.name}`)
@@ -74,7 +75,55 @@ export async function expire(q:Query){
  for(const o of due)await release(q,o,'Expired')
  return due.length
 }
-export async function deliver(q:Query,order:any,providerId:string|null){
+/** Pre-approved resellers get instant delivery only while they have no delivered order still awaiting payment. */
+async function instantDelivery(q:Query,buyer:any){
+ return Boolean(buyer.pre_approved)&&!(await one(q,"select 1 from purchase_orders o join payments p on p.order_id=o.id where o.owner_id=$1 and o.status='Completed' and p.status='Unpaid' limit 1",[buyer.id]))
+}
+async function deliverUnpaid(q:Query,order:any,summary:string){
+ await deliver(q,order,null,false)
+ await notify(q,null,'Pre-approved order delivered · verify payment',`${order.id} · ${summary}`)
+}
+/** Reseller says they have paid: pre-approved resellers get stock now (unpaid), everyone else waits for Admin. */
+export async function submitPayment(q:Query,owner:string,id:string,reference:string,proof:string){
+ const buyer=await active(q,owner,'RESELLER')
+ const o=await one(q,'select * from purchase_orders where id=$1 and owner_id=$2 for update',[id,owner])
+ check(o,'Order unavailable.',404);check(o.method!=='QR Ph','Automatic payments require a verified webhook.')
+ check(['Pending','Awaiting Payment'].includes(o.status)&&+new Date(o.expires_at)>Date.now(),'This order is no longer on hold. If you already paid, message the admin in chat.',409)
+ await q.query("update payments set proof=nullif($2,''),reference=nullif($3,''),status='Pending Verification' where order_id=$1",[id,proof,reference.toUpperCase()])
+ const line=await one(q,'select qty,product_name from purchase_order_items where order_id=$1',[id]),summary=`${buyer.name} · ${line.qty}× ${line.product_name}`
+ if(await instantDelivery(q,buyer)){await deliverUnpaid(q,o,summary);return {delivered:true}}
+ await q.query("update purchase_orders set status='Pending Verification' where id=$1",[id])
+ await notify(q,null,'Manual payment awaiting approval',`${id} · ${summary}`)
+ return {delivered:false}
+}
+/** Admin confirms money arrived for an order that was already delivered. Revenue is recorded only here. */
+export async function confirmPayment(q:Query,order:any){
+ const paid=await one(q,"update payments set status='Paid',paid_at=now() where order_id=$1 and status='Unpaid' returning order_id",[order.id])
+ check(order.status==='Completed'&&paid,'This payment is not awaiting confirmation.',409)
+ const line=await one(q,'select cost from purchase_order_items where order_id=$1',[order.id])
+ await q.query('insert into transactions(owner_id,purchase_id,revenue,cost) values($1,$2,$3,$4)',[order.owner_id,order.id,order.total,line.cost])
+ await notify(q,order.owner_id,'Payment confirmed by Admin',order.id)
+}
+/** Order undo is a testing aid: on outside production, off in production unless ALLOW_ORDER_UNDO=true. */
+export const testToolsEnabled=()=>process.env.NODE_ENV!=='production'||process.env.ALLOW_ORDER_UNDO==='true'
+/** Reverses a delivered stock order: units return to Admin as Available and any recorded revenue is removed. */
+export async function undoOrder(q:Query,id:string){
+ check(testToolsEnabled(),'Undo is only available while testing.',403)
+ const o=await one(q,'select * from purchase_orders where id=$1 for update',[id])
+ check(o,'Order unavailable.',404);check(o.method!=='QR Ph','Automatic payments must be refunded through the payment provider.',409)
+ check(o.status==='Completed','Only delivered orders can be undone.',409)
+ const line=await one(q,'select qty from purchase_order_items where order_id=$1',[id])
+ const units=await rows(q,'select item_id,state,customer_order from reseller_inventory where order_id=$1 for update',[id])
+ check(!(await one(q,'select 1 from defective_reports where purchase_order_id=$1 limit 1',[id])),'This order has a defective report, so it cannot be undone.',409)
+ check(units.length===line.qty&&units.every(u=>u.state==='Available'&&!u.customer_order),'The reseller has already sold or reserved some of this stock, so it cannot be undone.',409)
+ await q.query('delete from reseller_inventory where order_id=$1',[id])
+ await q.query("update inventory_items set state='Available' where id=any($1::uuid[])",[units.map(u=>u.item_id)])
+ await q.query('delete from transactions where purchase_id=$1',[id])
+ await q.query("update purchase_orders set status='Cancelled' where id=$1",[id])
+ await q.query("update payments set status='Cancelled',paid_at=null where order_id=$1",[id])
+ await notify(q,o.owner_id,'Order undone by Admin · stock returned',id)
+}
+export async function deliver(q:Query,order:any,providerId:string|null,paid=true){
  if(order.status==='Completed'||order.status==='Refunded')return
  if(!['Pending','Awaiting Payment','Pending Verification'].includes(order.status)||(order.status!=='Pending Verification'&&new Date(order.expires_at).getTime()<=Date.now())){
  await release(q,order,'Expired')
@@ -88,10 +137,15 @@ export async function deliver(q:Query,order:any,providerId:string|null){
  await q.query("update inventory_items set state='Sold' where id in(select item_id from stock_reservations where order_id=$1)",[order.id])
  await q.query('delete from stock_reservations where order_id=$1',[order.id])
  await q.query("update purchase_orders set status='Completed' where id=$1",[order.id])
- await q.query("update payments set status='Paid',provider_id=$2,paid_at=now() where order_id=$1",[order.id,providerId])
- await q.query('insert into transactions(owner_id,purchase_id,revenue,cost) values($1,$2,$3,$4)',[order.owner_id,order.id,order.total,line.cost])
- await notify(q,order.owner_id,'Payment successful · stock delivered',order.id)
- await notify(q,null,'Payment received',order.id)
+ if(paid){
+  await q.query("update payments set status='Paid',provider_id=$2,paid_at=now() where order_id=$1",[order.id,providerId])
+  await q.query('insert into transactions(owner_id,purchase_id,revenue,cost) values($1,$2,$3,$4)',[order.owner_id,order.id,order.total,line.cost])
+  await notify(q,order.owner_id,'Payment successful · stock delivered',order.id)
+  await notify(q,null,'Payment received',order.id)
+ }else{
+  await q.query("update payments set status='Unpaid' where order_id=$1",[order.id])
+  await notify(q,order.owner_id,'Stock delivered · payment awaiting confirmation',order.id)
+ }
  const stock=await one(q,"select (select count(*) from inventory_items where product_id=p.id and state='Available')<=threshold low from products p where id=$1",[line.product_id])
  if(stock.low)await notify(q,null,'Low inventory',line.product_name)
 }

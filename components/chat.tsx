@@ -3,7 +3,7 @@ import {useEffect,useMemo,useRef,useState} from 'react'
 import {CheckCircle2,ExternalLink,MessageSquare,Paperclip,Plus,Search,Send,ShieldCheck,Trash2,UserPlus,Users,X} from 'lucide-react'
 import {Button} from './ui/button'
 import {Dialog} from './ui/dialog'
-import {type Ctx,type Row,Field,Status,date,php} from './shared'
+import {type Ctx,type Row,Field,Status,date,isUnpaid,php,statusLabel} from './shared'
 
 function dmRoomKey(a: string, b: string) {
   return 'dm:' + [a, b].sort().join(':')
@@ -215,7 +215,7 @@ export function ChatWidget(ctx: Ctx) {
   async function approveInChat(orderId: string) {
     setApprovingId(orderId)
     try {
-      await act('approve', { id: orderId }, `Order ${orderId} approved & stock transferred`)
+      await act('approve', { id: orderId }, `Order ${orderId} approved`)
     } catch (e: any) {
       toast(e.message || 'Could not approve order')
     } finally {
@@ -407,7 +407,7 @@ export function ChatWidget(ctx: Ctx) {
                 const canApprove =
                   isAdmin &&
                   m.order_id &&
-                  ['Pending', 'Awaiting Payment', 'Pending Verification'].includes(orderStatus)
+                  (['Pending', 'Awaiting Payment', 'Pending Verification'].includes(orderStatus) || Boolean(liveOrder && isUnpaid(liveOrder)))
 
                 return (
                   <div key={m.id} className={'chat-msg ' + (mine ? 'mine' : '')}>
@@ -423,11 +423,13 @@ export function ChatWidget(ctx: Ctx) {
                           <b>{m.order_id}</b>
                           <Status
                             value={
-                              orderStatus === 'Pending Verification'
-                                ? 'Waiting for Verification'
-                                : orderStatus === 'Completed'
-                                  ? 'Confirmed'
-                                  : orderStatus || 'Pending'
+                              liveOrder
+                                ? statusLabel(liveOrder)
+                                : orderStatus === 'Pending Verification'
+                                  ? 'Waiting for Verification'
+                                  : orderStatus === 'Completed'
+                                    ? 'Delivered'
+                                    : orderStatus || 'Pending'
                             }
                           />
                         </div>
@@ -447,7 +449,7 @@ export function ChatWidget(ctx: Ctx) {
                               disabled={approvingId === m.order_id}
                               onClick={() => approveInChat(m.order_id)}
                             >
-                              <CheckCircle2 size={12} /> {approvingId === m.order_id ? 'Approving…' : 'Approve & Transfer'}
+                              <CheckCircle2 size={12} /> {approvingId === m.order_id ? 'Approving…' : liveOrder && isUnpaid(liveOrder) ? 'Confirm payment' : 'Approve & Transfer'}
                             </Button>
                           )}
                           <Button size="sm" onClick={() => openOrder(m.order_id)}>

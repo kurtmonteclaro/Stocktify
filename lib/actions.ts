@@ -3,7 +3,7 @@ import {parse} from 'csv-parse/sync'
 import {database,check,rows,one} from './db'
 import {assertRole} from './rbac'
 import {getPrivateFileUrl,privateFileExists} from './storage'
-import {active,reserve,deliver,release,saveProduct,updateProductPrice,saveOrderNotes,customerOrder,customerStatus,releaseCustomerOrder,getDeliveryCard,shopOrder,shopOrderPay,shopOrderCancel,reportDefective,replaceDefective,refundDefective,updateDefectiveNotes,updateResellerStockItem,sendChatMessage,createChatGroup,addChatGroupMember,removeChatGroupMember,searchChatUsers,buySchema,money} from './commerce'
+import {confirmPayment,submitPayment,undoOrder,active,reserve,deliver,release,saveProduct,updateProductPrice,saveOrderNotes,customerOrder,customerStatus,releaseCustomerOrder,getDeliveryCard,shopOrder,shopOrderPay,shopOrderCancel,reportDefective,replaceDefective,refundDefective,updateDefectiveNotes,updateResellerStockItem,sendChatMessage,createChatGroup,addChatGroupMember,removeChatGroupMember,searchChatUsers,buySchema,money} from './commerce'
 import {createQR,gatewayKey} from './paymongo'
 import {syncSheet} from './sheets'
 const orderId=z.string().regex(/^SP-\d{8}-\d+$/),idSchema=z.object({id:orderId})
@@ -24,7 +24,7 @@ export async function action(u:any,op:string,input:unknown){
  if(['settings','saveQrChannel','deleteQrChannel'].includes(op)){assertRole(u,['ADMIN','RESELLER'])}
  return db.tx(async q=>{
   const audit=async(detail:string)=>{await q.query('insert into audit_logs(actor,action,detail) values($1,$2,$3)',[u.id,op,detail])}
-  if(['product','updatePrice','import','archive','suspend','preApprove','pricing','approve','reject','replaceDefective','refundDefective','defectiveNotes','createChatGroup','addChatGroupMember','removeChatGroupMember'].includes(op)){assertRole(u,'ADMIN');await active(q,u.id,'ADMIN')}
+  if(['product','updatePrice','import','archive','suspend','preApprove','pricing','approve','reject','undoOrder','replaceDefective','refundDefective','defectiveNotes','createChatGroup','addChatGroupMember','removeChatGroupMember'].includes(op)){assertRole(u,'ADMIN');await active(q,u.id,'ADMIN')}
   if(['proof','codes','saveResellerSellPrice','reportDefective','updateResellerStockItem','saveGalleryImage','deleteGalleryImage','galleryImageUrl'].includes(op))assertRole(u,'RESELLER')
   if(['shopOrder','shopPay','shopCancel','resellerQr'].includes(op))assertRole(u,'CUSTOMER')
   if(['payment','qr','cancel','saveQrChannel','deleteQrChannel','customer','customerStatus','releaseCustomerOrder','deliveryCard','saveInstructions','orderNotes','saveMessagePreset','deleteMessagePreset'].includes(op))assertRole(u,['ADMIN','RESELLER'])
@@ -44,7 +44,7 @@ export async function action(u:any,op:string,input:unknown){
    case 'preApprove':{
     const d=z.object({id:z.uuid(),preApproved:z.boolean()}).parse(input)
     await q.query("update profiles set pre_approved=$2 where id=$1 and role='RESELLER'",[d.id,d.preApproved])
-    await q.query("insert into notifications(owner_id,title,body) values($1,$2,$3)",[d.id,d.preApproved?'Orders pre-approved':'Pre-approval removed',d.preApproved?'Your stock orders are now automatically confirmed upon checkout.':'Your stock orders will require manual admin payment verification.'])
+    await q.query("insert into notifications(owner_id,title,body) values($1,$2,$3)",[d.id,d.preApproved?'Orders pre-approved':'Pre-approval removed',d.preApproved?'Your stock orders are now delivered instantly. Admin still confirms each payment afterwards.':'Your stock orders will require manual admin payment verification.'])
     await audit(`preApprove:${d.id}:${d.preApproved}`)
     return {}
    }
@@ -147,15 +147,16 @@ export async function action(u:any,op:string,input:unknown){
     if(s.payment_qr_url)return {url:s.payment_qr_url}
     check(false,'This reseller has not uploaded a payment QR yet.',404)
    }
+   case 'undoOrder':{const {id}=idSchema.parse(input);await undoOrder(q,id);await audit(id);return {}}
    case 'proof':case 'cancel':case 'approve':case 'reject':{
     const {id}=idSchema.parse(input),o=await one(q,'select * from purchase_orders where id=$1 for update',[id]);check(o&&(admin||o.owner_id===u.id),'Order unavailable.',404)
     if(op==='cancel'){check(['Pending','Awaiting Payment'].includes(o.status),'This order cannot be cancelled.');await release(q,o,'Cancelled');return {}}
     check(o.method!=='QR Ph','Automatic payments require a verified webhook.')
-    if(op==='proof'){await active(q,u.id,'RESELLER');const d=z.object({path:text.optional().default(''),reference:z.string().trim().min(4).max(100)}).parse(input)
+    if(op==='proof'){const d=z.object({path:text.optional().default(''),reference:z.union([z.literal(''),z.string().trim().min(4,'Enter at least 4 characters of the payment reference.').max(100)]).optional().default('')}).parse(input)
      if(d.path){check(ownedFile(d.path,u.id,'proof'),'Invalid receipt.');check(await privateFileExists(d.path),'Upload your proof of payment first.')}
-     check(o.owner_id===u.id&&['Pending','Awaiting Payment'].includes(o.status)&&+new Date(o.expires_at)>Date.now(),'Reservation expired.')
-     await q.query("update payments set proof=nullif($2,''),reference=$3,status='Pending Verification' where order_id=$1",[id,d.path,d.reference.toUpperCase()])
-     await q.query("update purchase_orders set status='Pending Verification' where id=$1",[id]);await q.query("insert into notifications(owner_id,title,body) select id,'Manual payment awaiting approval',$1 from profiles where role='ADMIN'",[id])
+     return submitPayment(q,u.id,id,d.reference,d.path)
+    }else if(op==='approve'&&o.status==='Completed'){
+     await confirmPayment(q,o);await audit(id)
     }else{
      const allowedStatuses=op==='approve'?['Pending','Awaiting Payment','Pending Verification']:['Pending Verification']
      check(allowedStatuses.includes(o.status),op==='approve'?'This order cannot be approved in its current state.':'Payment is not awaiting review.',409)

@@ -1,5 +1,5 @@
 import {database,rows,one} from './db'
-import {expire} from './commerce'
+import {expire,testToolsEnabled} from './commerce'
 
 export async function snapshot(u:any){
  const db=await database(),admin=u.role==='ADMIN',customer=u.role==='CUSTOMER'
@@ -123,5 +123,5 @@ export async function snapshot(u:any){
   ) sub order by created_at asc`,[u.id,admin]),
   rows(db,'select id,label,body,created_at from reseller_message_presets where owner_id=$1 order by created_at desc',[u.id])
  ])
- return JSON.parse(JSON.stringify({user:u,paymongoEnabled:Boolean(process.env.PAYMONGO_SECRET_KEY),products,shopListings:[],orders:[...orders,...customers].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)),resellers,stock,notifications,settings:settings||{},merchant:merchant||{},sheet:sheet||null,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatGroups,chatPeers,chatMessages,messagePresets,merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
+ return JSON.parse(JSON.stringify({user:u,testTools:admin&&testToolsEnabled(),paymongoEnabled:Boolean(process.env.PAYMONGO_SECRET_KEY),products,shopListings:[],orders:[...orders,...customers].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)),resellers,stock,notifications,settings:settings||{},merchant:merchant||{},sheet:sheet||null,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatGroups,chatPeers,chatMessages,messagePresets,merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
 }

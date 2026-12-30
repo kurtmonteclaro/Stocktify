@@ -418,3 +418,43 @@ test('Reseller stock sheet dropdown flags FOR REPLACEMENT / FOR REFUND and notif
   const notifs = await rows(db, "select title from notifications where owner_id=$1 and title like 'Stock flagged:%'", [admin])
   assert.equal(notifs.length, 2)
 })
+
+test('Reseller item gallery persists reference images and supports up to 10 saved QR channels', async () => {
+  const db = await embedded()
+  const reseller = randomUUID()
+  await db.query(
+    "insert into profiles(id,name,email,role) values($1,'Gallery Reseller','gallery@test.local','RESELLER')",
+    [reseller],
+  )
+  const prod = await db.tx((q) =>
+    saveProduct(q, {
+      name: 'POE 2 – Skin Pack',
+      game: 'POE 2',
+      category: 'Game Key',
+      subtype: 'Key',
+      description: '',
+      cost: 5000,
+      price: 9000,
+      threshold: 1,
+      qty: 1,
+      raw: 'MTES-3LZB-Z66H-9XC6-7BBZ',
+      formatCredentials: true,
+    }),
+  )
+
+  const img = await one(
+    db,
+    'insert into reseller_item_gallery(owner_id,product_id,image_path,caption) values($1,$2,$3,$4) returning *',
+    [reseller, prod.id, `${reseller}/gallery/${randomUUID()}.png`, 'In-game skin preview'],
+  )
+  assert.equal(img.caption, 'In-game skin preview')
+
+  for (let slot = 1; slot <= 10; slot++) {
+    await db.query(
+      'insert into payment_qr_channels(owner_id,slot,label,enabled) values($1,$2,$3,true)',
+      [reseller, slot, `Method ${slot}`],
+    )
+  }
+  const channels = await rows(db, 'select slot from payment_qr_channels where owner_id=$1 order by slot', [reseller])
+  assert.equal(channels.length, 10)
+})

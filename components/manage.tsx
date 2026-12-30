@@ -9,6 +9,7 @@ import {Orders} from './orders'
 import {browser} from '@/lib/browser'
 
 const ADMIN_PRESET_CHANNELS=['GCash','Maya','MariBank','Metrobank'] as const
+const RESELLER_PRESET_CHANNELS=['GCash','Maya','MariBank','Metrobank','BDO','BPI','GoTyme','SeaBank','UnionBank','PayPal'] as const
 
 function QrChannelsManager({d,act,admin}:{d:Ctx['d'],act:Ctx['act'],admin:boolean}){
  const channels=d.qrChannels||[]
@@ -32,23 +33,25 @@ function QrChannelsManager({d,act,admin}:{d:Ctx['d'],act:Ctx['act'],admin:boolea
   return()=>{live=false}
  },[channels])
 
- const nextSlot=channels.length+1
+ const maxChannels=admin?20:10
+ const nextSlot=Math.min(maxChannels,channels.length+1)
+ const atLimit=!admin&&channels.length>=10
 
  return <section className="panel formpanel" style={{gridColumn:'1 / -1',maxWidth:'none'}}>
   <div className="receiptbrand" style={{marginBottom:12}}>
    <div>
-    <h2><QrCode/>{admin?'Admin payment QR channels (GCash, Maya, MariBank, Metrobank)':'Saved customer payment QRs (QR 1, QR 2, QR 3…)'}</h2>
-    <p>{admin?'Upload official Admin QR codes shown to resellers during Buying Stock checkout.':'Add and label your own payment QR codes (e.g., GCash, Maya, MariBank, Metrobank) for Customer Purchase Orders.'}</p>
+    <h2><QrCode/>{admin?'Admin payment QR channels (GCash, Maya, MariBank, Metrobank)':`Saved customer payment QRs (${channels.length} / 10)`}</h2>
+    <p>{admin?'Upload official Admin QR codes shown to resellers during Buying Stock checkout.':'Save up to 10 labeled payment QR methods (GCash, Maya, MariBank, Metrobank, banks, etc.) for Customer Purchase Orders.'}</p>
    </div>
-   <Button variant="default" size="sm" onClick={()=>{setEditing(null);setAdding(true)}}><Plus size={14}/>Add QR channel</Button>
+   <Button variant="default" size="sm" disabled={atLimit} onClick={()=>{setEditing(null);setAdding(true)}}><Plus size={14}/>{atLimit?'Limit reached (10/10)':'Add QR channel'}</Button>
   </div>
 
-  {admin&&<div className="actionbar" style={{margin:'0 0 14px'}}>
-   {ADMIN_PRESET_CHANNELS.map((preset,idx)=>{
+  <div className="actionbar" style={{margin:'0 0 14px'}}>
+   {(admin?ADMIN_PRESET_CHANNELS:RESELLER_PRESET_CHANNELS).map((preset,idx)=>{
     const exists=channels.find(c=>c.label.toLowerCase()===preset.toLowerCase())
-    return <Button key={preset} size="sm" variant={exists?'outline':'default'} onClick={()=>{setEditing(exists||{slot:idx+1,label:preset,account_name:'',account_number:'',qr_path:'',instructions:'',enabled:true});setAdding(true)}}>{exists?'Edit ':'Set up '}{preset}</Button>
+    return <Button key={preset} size="sm" variant={exists?'outline':'default'} disabled={!exists&&atLimit} onClick={()=>{setEditing(exists||{slot:Math.min(maxChannels,idx+1),label:preset,account_name:'',account_number:'',qr_path:'',instructions:'',enabled:true});setAdding(true)}}>{exists?'Edit ':'Set up '}{preset}</Button>
    })}
-  </div>}
+  </div>
 
   {channels.length>0?<div className="cataloggrid" style={{padding:'6px 0 0'}}>
    {channels.map((ch,idx)=><div className="catalogcard" key={ch.id}>
@@ -84,8 +87,8 @@ function QrChannelsManager({d,act,admin}:{d:Ctx['d'],act:Ctx['act'],admin:boolea
     },'QR channel saved')
     setAdding(false);setEditing(null)
    }}>
-    <Field label={admin?'Channel label (GCash, Maya, MariBank, Metrobank)':'QR label (e.g. GCash, Maya, MariBank, Metrobank)'}><input name="label" required defaultValue={editing?.label||''} list="qr-label-presets" placeholder="e.g. GCash"/><datalist id="qr-label-presets">{ADMIN_PRESET_CHANNELS.map(p=><option key={p} value={p}/>)}</datalist></Field>
-    <Field label="Slot number (QR #)"><input type="number" name="slot" min="1" max="20" defaultValue={editing?.slot||nextSlot} required/></Field>
+    <Field label={admin?'Channel label (GCash, Maya, MariBank, Metrobank)':'Payment method label (up to 10 saved)'}><input name="label" required defaultValue={editing?.label||''} list="qr-label-presets" placeholder="e.g. GCash"/><datalist id="qr-label-presets">{(admin?ADMIN_PRESET_CHANNELS:RESELLER_PRESET_CHANNELS).map(p=><option key={p} value={p}/>)}</datalist></Field>
+    <Field label={`Slot number (1–${maxChannels})`}><input type="number" name="slot" min="1" max={maxChannels} defaultValue={editing?.slot||nextSlot} required/></Field>
     <Field label="Account name"><input name="account_name" defaultValue={editing?.account_name||''} placeholder="Account holder name"/></Field>
     <Field label="Account / mobile number"><input name="account_number" defaultValue={editing?.account_number||''} placeholder="09xx / account number"/></Field>
     <Field label={'QR code image'+(editing?.qr_path?' · uploaded':'')} wide><input type="file" name="qr_file" accept="image/png,image/jpeg,image/webp"/></Field>

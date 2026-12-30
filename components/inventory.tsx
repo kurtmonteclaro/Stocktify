@@ -1,12 +1,13 @@
 'use client'
 import {useMemo,useState} from 'react'
-import {Archive,ArrowDownToLine,ArrowRight,ArrowUpFromLine,Boxes,Copy,FileSpreadsheet,Layers3,Lock,Package,PackagePlus,Pencil,Plus,RotateCcw,TriangleAlert,Unlock,Wallet,ShoppingBag,TrendingUp,CircleDollarSign} from 'lucide-react'
+import {Archive,ArrowDownToLine,ArrowRight,ArrowUpFromLine,Boxes,Copy,FileSpreadsheet,Image as ImageIcon,Layers3,Lock,Package,PackagePlus,Pencil,Plus,RotateCcw,TriangleAlert,Unlock,Wallet,ShoppingBag,TrendingUp,CircleDollarSign} from 'lucide-react'
 import {type Ctx,type Row,Empty,Field,ProductIcon,SearchBox,SectionTitle,csv,download,php,Status} from './shared'
 import {Dialog} from './ui/dialog'
 import {Button} from './ui/button'
 import {Form,Run,val,cents} from './forms'
 import {Metric} from './dashboard'
 import {CollapsibleGameGroups} from './collapsible-games'
+import {ItemGalleryDialog} from './gallery'
 import {detectStockCodeMode,parseRestockInput,parseStockCodes} from '@/lib/restock'
 
 const PRESET_GAMES=['POE 2','AION 2']
@@ -342,7 +343,7 @@ function InstructionEditor({productId,initial,act}:{productId:string,initial:str
   </div>
  </div>
 }
-function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search,S]=useState(''),[state,set]=useState('All'),[sheetMode,setSheetMode]=useState<'sheet'|'notepad'>('sheet'),[busyId,setBusyId]=useState(''),[noteDrafts,setNoteDrafts]=useState<Record<string,string>>({}),[openInstr,setOpenInstr]=useState<string>(''),[priceTarget,setPriceTarget]=useState<{id:string,name:string,avgCost:number,sellPrice:number|null}|null>(null),[draftSellPrice,setDraftSellPrice]=useState('')
+function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search,S]=useState(''),[state,set]=useState('All'),[sheetMode,setSheetMode]=useState<'sheet'|'notepad'>('sheet'),[busyId,setBusyId]=useState(''),[noteDrafts,setNoteDrafts]=useState<Record<string,string>>({}),[openInstr,setOpenInstr]=useState<string>(''),[galleryTarget,setGalleryTarget]=useState<{id:string,name:string}|null>(null),[priceTarget,setPriceTarget]=useState<{id:string,name:string,avgCost:number,sellPrice:number|null}|null>(null),[draftSellPrice,setDraftSellPrice]=useState('')
  const purchases=d.orders.filter(o=>o.kind==='Purchase'&&o.delivered),sales=d.orders.filter(o=>o.kind==='Customer'&&['Delivering','Completed'].includes(o.status)),pending=d.orders.filter(o=>o.kind==='Customer'&&['Pending','Waiting for Payment','Paid'].includes(o.status))
  const availableStock=d.stock.filter(s=>s.state==='Available')
  const instrMap=new Map<string,string>((d.instructions||[]).map((r:Row)=>[r.product_id,r.instructions||'']))
@@ -398,11 +399,13 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search
         const savedSell=sellPriceMap.has(g.id)?sellPriceMap.get(g.id)!:null
         const savedText=instrMap.get(g.id)||''
         const isOpen=openInstr===g.id
+        const galleryCount=(d.gallery||[]).filter((img:Row)=>img.product_id===g.id).length
         return <div className="treeitem" key={g.id}>
          <div className="treeitem-row">
           <div className="productcell"><ProductIcon name={g.name}/><span><b>{g.name}</b><small>{g.category} → {g.subtype} · Cost <span className="tabular">{php(avgCost,true)}</span> · Sell <b className="tabular">{savedSell!=null?php(savedSell,true):'Not set'}</b></small></span></div>
           <div className="actions">
            <span className="countpill">{g.qty} avail</span>
+           <Button size="sm" onClick={()=>setGalleryTarget({id:g.id,name:g.name})}><ImageIcon size={12}/>Gallery{galleryCount>0?` (${galleryCount})`:''}</Button>
            <Button size="sm" onClick={()=>{setPriceTarget({id:g.id,name:g.name,avgCost,sellPrice:savedSell});setDraftSellPrice(((savedSell??avgCost)/100).toFixed(2))}}><Pencil size={12}/>{savedSell!=null?'Edit sell price':'Set sell price'}</Button>
            <Button size="sm" onClick={()=>setOpenInstr(isOpen?'':g.id)}>{savedText?'Edit instructions':'Add instructions'}</Button>
            <Button size="sm" variant="default" onClick={()=>go('Customer PO#'+g.id)}>Sell <ArrowRight size={12}/></Button>
@@ -418,6 +421,7 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search
    }}
   />
  </section>
+ {galleryTarget&&<ItemGalleryDialog product={galleryTarget} d={d} act={act} toast={toast} close={()=>setGalleryTarget(null)}/>}
  {priceTarget&&<Dialog title={'Default selling price · '+priceTarget.name} close={()=>setPriceTarget(null)}>
   <p style={{marginBottom:14}}>This price automatically fills in your Customer POs and your public shop listing for <b>{priceTarget.name}</b>.</p>
   <Form label="Save default selling price" run={async()=>{await act('saveResellerSellPrice',{product:priceTarget.id,sellPrice:Math.round(Number(draftSellPrice)*100)},'Default selling price saved');setPriceTarget(null)}}>

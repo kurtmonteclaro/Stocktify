@@ -1,10 +1,11 @@
 'use client'
 import {useCallback,useEffect,useMemo,useState} from 'react'
-import {AlertTriangle,ArrowDownToLine,CheckCircle2,ChevronLeft,ChevronRight,Copy,CreditCard,Download,ExternalLink,FileText,RefreshCw,ScanLine,Settings2,ShoppingCart,StickyNote} from 'lucide-react'
+import {AlertTriangle,ArrowDownToLine,CheckCircle2,ChevronLeft,ChevronRight,Copy,CreditCard,Download,ExternalLink,FileText,Image as ImageIcon,Plus,QrCode,RefreshCw,ScanLine,Settings2,ShoppingCart,StickyNote} from 'lucide-react'
 import {Button} from './ui/button'
 import {Dialog} from './ui/dialog'
 import {Form,Run,val} from './forms'
 import {CollapsibleGameGroups} from './collapsible-games'
+import {ItemGalleryDialog,copyImageToClipboard} from './gallery'
 import {type Ctx,type Row,Brand,Empty,Field,ProductIcon,SectionTitle,SearchBox,Status,csv,date,download,php,receipt,upload,timestamp} from './shared'
 
 const ADMIN_METHODS = ['GCash', 'Maya', 'MariBank', 'Metrobank'] as const
@@ -868,6 +869,9 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
   const [activeOrderId, setActiveOrderId] = useState('')
   const [deliveryCard, setDeliveryCard] = useState<Row | null>(null)
   const [paidRef, setPaidRef] = useState('')
+  const [poModalOpen, setPoModalOpen] = useState(() => !isAdmin && Boolean(ctx.selected))
+  const [showExtras, setShowExtras] = useState(false)
+  const [galleryTarget, setGalleryTarget] = useState<{ id: string; name: string } | null>(null)
 
   // Sync default instructions & saved default selling price when selected product changes
   useEffect(() => {
@@ -912,6 +916,434 @@ function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
 
   const activeOrder = d.orders.find((o) => o.id === activeOrderId)
   const stage = deliveryCard ? 3 : activeOrder ? 2 : 1
+  const recentCustomerPOs = d.orders.filter((o) => o.kind === 'Customer').slice(0, 8)
+  const openResellerPO = (productId?: string) => {
+    if (productId) {
+      setId(productId)
+      setQty(1)
+    }
+    setActiveOrderId('')
+    setDeliveryCard(null)
+    setPaidRef('')
+    setShowExtras(false)
+    setRequest(crypto.randomUUID())
+    setPoModalOpen(true)
+  }
+
+  if (!isAdmin) {
+    return (
+      <>
+        <SectionTitle
+          title="Purchase order"
+          subtitle="Pick an item to launch a focused checkout pop-up, copy negotiation gallery images, or manage up to 10 saved payment QRs."
+        >
+          <Button onClick={() => go('Settings')}>
+            <QrCode size={15} /> My QRs ({qrChannels.length}/10)
+          </Button>
+          <Button variant="default" disabled={!products.length} onClick={() => openResellerPO()}>
+            <Plus size={15} /> New Purchase Order
+          </Button>
+        </SectionTitle>
+
+        <section className="panel" style={{ marginBottom: 17 }}>
+          <div className="panelheader">
+            <div>
+              <h2>
+                <ShoppingCart /> Items ready to sell
+              </h2>
+              <p>Click Create PO for a focused blurred-background checkout, or open Gallery to copy reference images during negotiation</p>
+            </div>
+            <span className="countpill">{products.length}</span>
+          </div>
+          {products.length > 0 ? (
+            <div className="cataloggrid">
+              {products.map((item) => {
+                const sellCents = sellPriceMap.has(item.id) ? sellPriceMap.get(item.id)! : Number(item.price)
+                const gCount = (d.gallery || []).filter((img) => img.product_id === item.id).length
+                return (
+                  <div className="catalogcard" key={item.id}>
+                    <div className="productcell">
+                      <ProductIcon name={item.name} />
+                      <span>
+                        <b>{item.name}</b>
+                        <small>
+                          {item.game} · {item.subtype}
+                        </small>
+                      </span>
+                    </div>
+                    <div className="kv" style={{ marginTop: 8 }}>
+                      <span>Default sell</span>
+                      <b className="amount">{php(sellCents, true)}</b>
+                    </div>
+                    <div className="kv">
+                      <span>Available</span>
+                      <b className="amount">{item.count}</b>
+                    </div>
+                    <div className="actions" style={{ marginTop: 'auto', paddingTop: 8 }}>
+                      <Button size="sm" variant="default" onClick={() => openResellerPO(item.id)}>
+                        <Plus size={13} /> Create PO
+                      </Button>
+                      <Button size="sm" onClick={() => setGalleryTarget({ id: item.id, name: item.name })}>
+                        <ImageIcon size={13} /> Gallery{gCount > 0 ? ` (${gCount})` : ''}
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
+            <Empty>No available stock in your inventory yet. Buy stock from Admin first.</Empty>
+          )}
+        </section>
+
+        <section className="panel">
+          <div className="panelheader">
+            <div>
+              <h2>
+                <FileText /> Recent customer POs
+              </h2>
+              <p>Re-open any pending order to confirm payment and release codes</p>
+            </div>
+            <span className="countpill">{recentCustomerPOs.length}</span>
+          </div>
+          <div className="tablewrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Order / Item</th>
+                  <th>Customer</th>
+                  <th>Total</th>
+                  <th>Payment</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recentCustomerPOs.map((o) => (
+                  <tr key={o.id}>
+                    <td>
+                      <b>{o.product_name}</b>
+                      <small style={{ display: 'block', color: 'var(--muted)' }}>
+                        {o.order_number ? `Order #${o.order_number}` : o.id} · {o.qty} {o.qty === 1 ? 'unit' : 'units'}
+                      </small>
+                    </td>
+                    <td>{o.buyer}</td>
+                    <td className="amount">{php(o.total, true)}</td>
+                    <td>{o.method}</td>
+                    <td>
+                      <Status value={o.status} />
+                    </td>
+                    <td>
+                      {['Pending', 'Waiting for Payment'].includes(o.status) ? (
+                        <Button
+                          size="sm"
+                          variant="default"
+                          onClick={() => {
+                            setActiveOrderId(o.id)
+                            setDeliveryCard(null)
+                            setPaidRef('')
+                            setPoModalOpen(true)
+                          }}
+                        >
+                          <CheckCircle2 size={13} /> Mark PAID
+                        </Button>
+                      ) : (
+                        <Button size="sm" onClick={() => ctx.openOrder(o.id)}>
+                          View
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!recentCustomerPOs.length && <Empty>No customer orders yet. Click New Purchase Order above to start.</Empty>}
+          </div>
+        </section>
+
+        {poModalOpen && (
+          <Dialog
+            wide
+            title={
+              stage === 3
+                ? 'Released delivery card'
+                : stage === 2 && activeOrder
+                  ? `Waiting for payment · ${activeOrder.order_number ? `Order #${activeOrder.order_number}` : activeOrder.id}`
+                  : 'New customer purchase order'
+            }
+            close={() => setPoModalOpen(false)}
+          >
+            <div className="stepper" aria-label="Customer PO stages" style={{ marginBottom: 14 }}>
+              <span className={stage > 1 ? 'done' : 'active'}>
+                <b>1</b> Order &amp; QR
+              </span>
+              <span className={stage > 2 ? 'done' : stage === 2 ? 'active' : ''}>
+                <b>2</b> Confirm PAID
+              </span>
+              <span className={stage === 3 ? 'active' : ''}>
+                <b>3</b> Release Code
+              </span>
+            </div>
+
+            {stage === 3 && deliveryCard && (
+              <>
+                <DeliveryCard card={deliveryCard} toast={toast} />
+                <div className="actionbar">
+                  {deliveryCard.status === 'Delivering' && (
+                    <Run
+                      run={async () => {
+                        await act('customerStatus', { id: deliveryCard.id, status: 'Completed', reference: '' }, 'Order marked completed')
+                        setDeliveryCard({ ...deliveryCard, status: 'Completed' })
+                      }}
+                    >
+                      Mark Completed
+                    </Run>
+                  )}
+                  <Button variant="default" onClick={() => openResellerPO(p?.id)}>
+                    New order
+                  </Button>
+                  <Button onClick={() => setPoModalOpen(false)}>Done</Button>
+                </div>
+              </>
+            )}
+
+            {stage === 2 && activeOrder && (
+              <>
+                <div className="po-focus-summary">
+                  <div>
+                    <small style={{ color: 'var(--muted)' }}>
+                      {activeOrder.buyer} · {activeOrder.qty} × {activeOrder.product_name}
+                    </small>
+                    <b style={{ display: 'block', fontSize: 18 }} className="amount">
+                      {php(activeOrder.total, true)}
+                    </b>
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    <small style={{ color: 'var(--muted)' }}>Profit</small>
+                    <b
+                      style={{ display: 'block' }}
+                      className={Number(activeOrder.total) >= Number(activeOrder.cost) ? 'positive amount' : 'negative amount'}
+                    >
+                      {php(Number(activeOrder.total) - Number(activeOrder.cost), true)}
+                    </b>
+                  </div>
+                </div>
+
+                {qrUrl && (
+                  <div className="qrbox" style={{ marginBottom: 14 }}>
+                    <small>{activeOrder.method}</small>
+                    <img className="paymentqr" src={qrUrl} alt="Reseller payment QR" />
+                    <div className="actionbar" style={{ justifyContent: 'center' }}>
+                      <Button size="sm" variant="default" onClick={() => copyImageToClipboard(qrUrl, toast, 'Payment QR')}>
+                        <Copy size={13} /> Copy QR image
+                      </Button>
+                      <a className="btn outline sm" href={qrUrl} download={`order-${activeOrder.order_number || activeOrder.id}-qr.png`}>
+                        <Download size={13} /> Download
+                      </a>
+                    </div>
+                  </div>
+                )}
+
+                <Field label="Payment reference (optional)" wide>
+                  <input value={paidRef} onChange={(e) => setPaidRef(e.target.value)} placeholder="Customer payment reference" />
+                </Field>
+
+                <div className="actionbar" style={{ marginTop: 14 }}>
+                  <Run
+                    primary
+                    run={async () => {
+                      const card = await act(
+                        'releaseCustomerOrder',
+                        { id: activeOrder.id, reference: paidRef },
+                        'Order marked PAID · Code released',
+                      )
+                      setDeliveryCard(card)
+                    }}
+                  >
+                    <CheckCircle2 size={15} /> PAID — Release Code
+                  </Run>
+                  <Run
+                    run={async () => {
+                      await act('customerStatus', { id: activeOrder.id, status: 'Cancelled', reference: '' }, 'Order cancelled')
+                      setActiveOrderId('')
+                      setPoModalOpen(false)
+                    }}
+                  >
+                    Cancel order
+                  </Run>
+                </div>
+              </>
+            )}
+
+            {stage === 1 && (
+              <Form
+                label="Create Order"
+                run={async (f) => {
+                  if (!p) throw Error('Select an available item from your inventory.')
+                  const result = await act(
+                    'customer',
+                    {
+                      request,
+                      product: p.id,
+                      qty,
+                      price: unitCents,
+                      discount: discountCents,
+                      buyer: val(f, 'buyer'),
+                      method: methodLabel,
+                      instructions,
+                      notes: val(f, 'notes'),
+                      vouchUrl,
+                      qrChannelId: selectedChannel?.id || null,
+                      stageFlow: true,
+                    },
+                    'Order created · Waiting for Payment',
+                  )
+                  setActiveOrderId(result.id)
+                  setRequest(crypto.randomUUID())
+                }}
+              >
+                <Field label="Customer name" wide>
+                  <input name="buyer" required maxLength={120} placeholder="Buyer name or handle" />
+                </Field>
+
+                <Field label="Item" wide>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <select
+                      required
+                      style={{ flex: 1 }}
+                      value={p?.id || ''}
+                      onChange={(e) => {
+                        setId(e.target.value)
+                        setQty(1)
+                      }}
+                    >
+                      {!products.length && <option value="">No available stock</option>}
+                      {groupedByHierarchy.map(([groupLabel, items]) => (
+                        <optgroup key={groupLabel} label={groupLabel}>
+                          {items.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name} ({item.count} avail)
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                    {p && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => setGalleryTarget({ id: p.id, name: p.name })}
+                        title="Open item reference gallery"
+                      >
+                        <ImageIcon size={14} /> Gallery ({(d.gallery || []).filter((img) => img.product_id === p.id).length})
+                      </Button>
+                    )}
+                  </div>
+                </Field>
+
+                <Field label={`Qty (${max} avail)`}>
+                  <input type="number" min={1} max={max || 1} value={qty || ''} required onChange={(e) => setQty(Number(e.target.value))} />
+                </Field>
+                <Field label="Unit sell price (₱)">
+                  <input type="number" min="0" step=".01" required value={price} onChange={(e) => setPrice(e.target.value)} />
+                </Field>
+                <Field label="Discount (₱)" wide>
+                  <input type="number" min="0" step=".01" value={discount} onChange={(e) => setDiscount(e.target.value)} />
+                </Field>
+
+                <div className="field wide">
+                  <span className="fieldlabel-row">
+                    <span>Payment method ({qrChannels.length}/10 saved QRs)</span>
+                    <button type="button" className="locktoggle" onClick={() => { setPoModalOpen(false); go('Settings') }}>
+                      <Settings2 size={11} /> Manage QRs
+                    </button>
+                  </span>
+                  <div className="po-qr-grid">
+                    {qrChannels.slice(0, 10).map((ch, idx) => (
+                      <button
+                        type="button"
+                        key={ch.id}
+                        className={'po-qr-pill ' + (selectedChannelId === ch.id ? 'active' : '')}
+                        onClick={() => setSelectedChannelId(ch.id)}
+                      >
+                        <small>QR {ch.slot || idx + 1}</small>
+                        <b>{ch.label}</b>
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className={'po-qr-pill ' + (selectedChannelId === 'cash' ? 'active' : '')}
+                      onClick={() => setSelectedChannelId('cash')}
+                    >
+                      <small>Direct</small>
+                      <b>Cash</b>
+                    </button>
+                  </div>
+                </div>
+
+                {selectedChannel && qrUrl && (
+                  <div className="qrbox wide" style={{ padding: 12 }}>
+                    <small>
+                      QR {selectedChannel.slot} · {selectedChannel.label}
+                    </small>
+                    <img className="paymentqr" style={{ maxWidth: 160 }} alt={selectedChannel.label + ' QR'} src={qrUrl} />
+                    <div className="actionbar" style={{ justifyContent: 'center', marginTop: 6 }}>
+                      <Button type="button" size="sm" onClick={() => copyImageToClipboard(qrUrl, toast, `${selectedChannel.label} QR`)}>
+                        <Copy size={12} /> Copy QR
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="po-focus-summary wide">
+                  <div>
+                    <small style={{ color: 'var(--muted)' }}>Net total</small>
+                    <b style={{ display: 'block', fontSize: 17 }} className="amount">
+                      {php(netTotal, true)}
+                    </b>
+                  </div>
+                  <div>
+                    <small style={{ color: 'var(--muted)' }}>Cost</small>
+                    <b style={{ display: 'block' }} className="amount">
+                      {php(totalCost, true)}
+                    </b>
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    <small style={{ color: 'var(--muted)' }}>Profit</small>
+                    <b style={{ display: 'block' }} className={profit >= 0 ? 'positive amount' : 'negative amount'}>
+                      {php(profit, true)}
+                    </b>
+                  </div>
+                </div>
+
+                <div className="field wide">
+                  <button type="button" className="textlink" onClick={() => setShowExtras((v) => !v)}>
+                    {showExtras ? 'Hide optional note / instructions / vouch link' : '+ Optional: custom message, instructions, vouch link'}
+                  </button>
+                </div>
+
+                {showExtras && (
+                  <>
+                    <Field label="Instructions (auto-filled)" wide>
+                      <textarea rows={2} value={instructions} onChange={(e) => setInstructions(e.target.value)} />
+                    </Field>
+                    <Field label="Custom message (optional)" wide>
+                      <textarea name="notes" rows={2} placeholder="Thank you note for buyer" />
+                    </Field>
+                    <Field label="Link for Vouch (optional)" wide>
+                      <input type="url" value={vouchUrl} onChange={(e) => setVouchUrl(e.target.value)} placeholder="https://..." />
+                    </Field>
+                  </>
+                )}
+              </Form>
+            )}
+          </Dialog>
+        )}
+
+        {galleryTarget && <ItemGalleryDialog product={galleryTarget} d={d} act={act} toast={toast} close={() => setGalleryTarget(null)} />}
+      </>
+    )
+  }
 
   return (
     <>

@@ -25,7 +25,7 @@ export async function action(u:any,op:string,input:unknown){
  return db.tx(async q=>{
   const audit=async(detail:string)=>{await q.query('insert into audit_logs(actor,action,detail) values($1,$2,$3)',[u.id,op,detail])}
   if(['product','updatePrice','import','archive','suspend','preApprove','pricing','approve','reject','replaceDefective','refundDefective','defectiveNotes'].includes(op)){assertRole(u,'ADMIN');await active(q,u.id,'ADMIN')}
-  if(['proof','codes','saveResellerSellPrice','reportDefective','updateResellerStockItem'].includes(op))assertRole(u,'RESELLER')
+  if(['proof','codes','saveResellerSellPrice','reportDefective','updateResellerStockItem','saveGalleryImage','deleteGalleryImage','galleryImageUrl'].includes(op))assertRole(u,'RESELLER')
   if(['shopOrder','shopPay','shopCancel','resellerQr'].includes(op))assertRole(u,'CUSTOMER')
   if(['payment','qr','cancel','saveQrChannel','deleteQrChannel','customer','customerStatus','releaseCustomerOrder','deliveryCard','saveInstructions','orderNotes'].includes(op))assertRole(u,['ADMIN','RESELLER'])
   if(op==='qrChannelUrl')assertRole(u,['ADMIN','RESELLER','CUSTOMER'])
@@ -70,7 +70,8 @@ export async function action(u:any,op:string,input:unknown){
    case 'refundDefective':{const r=await refundDefective(q,u.id,input);await audit(`refundDefective:${r.id}`);return r}
    case 'defectiveNotes':{const r=await updateDefectiveNotes(q,u.id,input);await audit(`defectiveNotes:${r.id}`);return r}
    case 'saveQrChannel':{
-    const d=z.object({id:z.uuid().optional(),slot:z.number().int().min(1).max(20).optional().default(1),label:text.min(1),account_name:text.optional().default(''),account_number:text.optional().default(''),qr_path:text.optional().default(''),instructions:z.string().max(2000).optional().default(''),enabled:z.boolean().optional().default(true)}).parse(input)
+    const maxSlots=u.role==='RESELLER'?10:20
+    const d=z.object({id:z.uuid().optional(),slot:z.number().int().min(1).max(maxSlots).optional().default(1),label:text.min(1),account_name:text.optional().default(''),account_number:text.optional().default(''),qr_path:text.optional().default(''),instructions:z.string().max(2000).optional().default(''),enabled:z.boolean().optional().default(true)}).parse(input)
     let qrUrl=''
     if(d.qr_path){check(ownedFile(d.qr_path,u.id,'qr'),'Invalid QR image.');check(await privateFileExists(d.qr_path),'Upload a QR image first.');qrUrl=await getPrivateFileUrl(d.qr_path,3600)}
     if(d.id){
@@ -78,8 +79,30 @@ export async function action(u:any,op:string,input:unknown){
      check(row,'QR channel unavailable.',404)
      await audit('QR channel updated: '+d.label);return row
     }
+    if(u.role==='RESELLER'){
+     const existing=await one(q,'select count(*)::int n from payment_qr_channels where owner_id=$1',[u.id])
+     check(Number(existing?.n||0)<10,'You can save up to 10 payment QR methods.',400)
+    }
     const row=await one(q,'insert into payment_qr_channels(owner_id,slot,label,account_name,account_number,qr_path,qr_url,instructions,enabled) values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *',[u.id,d.slot,d.label,d.account_name,d.account_number,d.qr_path,qrUrl,d.instructions,d.enabled])
     await audit('QR channel created: '+d.label);return row
+   }
+   case 'saveGalleryImage':{
+    const d=z.object({product:z.uuid(),path:text.min(1),caption:text.optional().default('')}).parse(input)
+    check(ownedFile(d.path,u.id,'gallery'),'Invalid gallery image.')
+    check(await privateFileExists(d.path),'Upload an image first.')
+    const row=await one(q,'insert into reseller_item_gallery(owner_id,product_id,image_path,caption) values($1,$2,$3,$4) returning *',[u.id,d.product,d.path,d.caption])
+    return row
+   }
+   case 'deleteGalleryImage':{
+    const {id}=z.object({id:z.uuid()}).parse(input)
+    await q.query('delete from reseller_item_gallery where id=$1 and owner_id=$2',[id,u.id])
+    return {}
+   }
+   case 'galleryImageUrl':{
+    const {id}=z.object({id:z.uuid()}).parse(input)
+    const row=await one(q,'select image_path from reseller_item_gallery where id=$1 and owner_id=$2',[id,u.id])
+    check(row?.image_path,'Gallery image unavailable.',404)
+    return {url:await getPrivateFileUrl(row.image_path,3600)}
    }
    case 'deleteQrChannel':{
     const {id}=z.object({id:z.uuid()}).parse(input)

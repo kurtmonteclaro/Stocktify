@@ -8,6 +8,7 @@ import {Form,Run,val,cents} from './forms'
 import {Metric} from './dashboard'
 import {ItemPrices} from './manage'
 import {CollapsibleGameGroups} from './collapsible-games'
+import {CollapsiblePanel,FilterBar} from './panels'
 import {ItemGalleryDialog} from './gallery'
 import {detectStockCodeMode,parseRestockInput,parseStockCodes} from '@/lib/restock'
 import {formatCodes,parseAccount} from '@/lib/account-format'
@@ -34,22 +35,17 @@ export function Restock(ctx:Ctx&{selected?:string}){
    <Button onClick={()=>go('Orders')}>Review orders <ArrowRight size={14}/></Button>
   </SectionTitle>
   <div className="tabs"><button className="selected">Add stock &amp; overview</button><button onClick={()=>go('Inventory')}>Manage inventory</button><button onClick={()=>go('Defective')}>Defective items{(d.defectiveReports||[]).filter((r:Row)=>r.status==='Pending').length>0?` (${(d.defectiveReports||[]).filter((r:Row)=>r.status==='Pending').length})`:''}</button></div>
-  <div className="metrics">
+  <CollapsiblePanel id="stock-numbers" bare defaultCollapsed title="Stock numbers" icon={Layers3} summaryBadge={[totalAvailable.toLocaleString()+' available',lowStock.length>0&&{text:lowStock.length+' low',tone:'alert' as const}]}><div className="metrics">
    <Metric label="Available stock" value={totalAvailable.toLocaleString()} foot={'Across '+activeProducts.length+' active products'} icon={Boxes} color="var(--accent)" index={0} values={activeProducts.map(r=>r.available)}/>
    <Metric label="Reserved stock" value={totalReserved.toLocaleString()} foot="Held for pending orders" icon={Package} color="var(--warn)" index={1} values={activeProducts.map(r=>r.reserved||0)}/>
    <Metric label="Low-stock alerts" value={String(lowStock.length)} foot="At or below threshold" icon={TriangleAlert} color="var(--bad)" index={2} values={[]}/>
    <Metric label="Stock capital" value={php(totalCapital)} foot="Invested in unsold units" icon={Layers3} color="var(--good)" index={3} values={[]}/>
-  </div>
-  <section className="panel">
-   <div className="panelheader">
-    <div><h2><Package/>Stock overview</h2><p>Grouped by Game · Click any item to restock with its locked base cost in a focused pop-up</p></div>
-    <div className="actions">
-     {lowStock.length>0&&<span className="countpill">{lowStock.length} low</span>}
-     <Button size="sm" variant="default" onClick={()=>openAddModal('')}><Plus size={13}/>New product / restock</Button>
-    </div>
-   </div>
+  </div></CollapsiblePanel>
+  <CollapsiblePanel id="stock-overview" title="Stock overview" icon={Package} summaryBadge={[activeProducts.length+(activeProducts.length===1?' item':' items'),search&&{text:overviewList.length+' shown',tone:'alert' as const}]}>
    <div className="toolbar"><SearchBox value={search} set={S} placeholder="Filter stock overview…"/></div>
    <CollapsibleGameGroups
+    id="restock"
+    getBadge={g=>{const low=g.items.filter(r=>r.available<=r.threshold).length;return low>0&&{text:low+' low',tone:'alert'}}}
     items={overviewList}
     getGame={r=>r.game}
     getAvailable={r=>Number(r.available||0)}
@@ -74,7 +70,7 @@ export function Restock(ctx:Ctx&{selected?:string}){
      </table>
     </div>}
    />
-  </section>
+  </CollapsiblePanel>
   {addOpen&&<Dialog wide title={p?`Restock · ${p.name}`:'Add stock to inventory'} close={()=>setAddOpen(false)}>
    <Field label="Existing product (optional — or configure Game → Category → Subtype below)">
     <select value={sel} onChange={e=>set(e.target.value)}>
@@ -302,15 +298,17 @@ export function Inventory(ctx:Ctx){
  const list=d.products.filter(p=>(filter==='Archived'?p.archived:!p.archived)&&(filter!=='Low stock'||p.available<=p.threshold)&&(game==='All games'||p.game===game)&&(cat==='All categories'||p.category===cat)&&(sub==='All subtypes'||p.subtype===sub)&&[p.name,p.game,p.category,p.subtype].join(' ').toLowerCase().includes(search.toLowerCase()))
  function exportCSV(){csv('mk-gaming-supply-inventory.csv',list.map(p=>({id:p.id,name:p.name,game:p.game,category:p.category,subtype:p.subtype,cost:p.cost/100,price:p.price/100,threshold:p.threshold,qty:0,available:p.available,reserved:p.reserved,sold:p.sold,raw:'',description:p.description})))}
  const pendingDefective=(d.defectiveReports||[]).filter((r:Row)=>r.status==='Pending').length
+ const activeFilters=[game!=='All games',cat!=='All categories',sub!=='All subtypes',filter!=='Active'].filter(Boolean).length
  return <><SectionTitle title="Manage inventory" subtitle="Filter by Game → Category → Subtype and update selling prices for unsold stock. Unit cost is locked."><Button onClick={()=>I(true)}><ArrowUpFromLine size={15}/>Import CSV</Button><Button disabled={!list.length} onClick={exportCSV}><ArrowDownToLine size={15}/>Export</Button><Button variant="default" onClick={()=>go('Restock')}><Plus size={15}/>Add stock</Button></SectionTitle><div className="tabs"><button onClick={()=>go('Restock')}>Add stock &amp; overview</button><button className="selected">Manage inventory</button><button onClick={()=>go('Defective')}>Defective items{pendingDefective>0?` (${pendingDefective})`:''}</button></div>
- <section className="panel"><div className="toolbar">
-  <SearchBox value={search} set={S} placeholder="Search products…"/>
+ <CollapsiblePanel id="inventory" title="Items" icon={Boxes} summaryBadge={[list.length+(list.length===1?' item':' items'),(activeFilters>0||search)&&{text:'Filtered',tone:'alert' as const}]}><FilterBar id="inventory-filters" active={activeFilters} clear={()=>{G('All games');C('All categories');Sub('All subtypes');F('Active')}} search={<SearchBox value={search} set={S} placeholder="Search products…"/>}>
   <select aria-label="Filter game" value={game} onChange={e=>{G(e.target.value);C('All categories');Sub('All subtypes')}}>{games.map(x=><option key={x}>{x}</option>)}</select>
   <select aria-label="Filter category" value={cat} onChange={e=>{C(e.target.value);Sub('All subtypes')}}>{categories.map(x=><option key={x}>{x}</option>)}</select>
   <select aria-label="Filter subtype" value={sub} onChange={e=>Sub(e.target.value)}>{subtypes.map(x=><option key={x}>{x}</option>)}</select>
   <select aria-label="Inventory filter" value={filter} onChange={e=>F(e.target.value)}><option>Active</option><option>Low stock</option><option>Archived</option></select>
- </div>
+ </FilterBar>
  <CollapsibleGameGroups
+  id="inventory"
+  getBadge={g=>{const low=g.items.filter(p=>!p.archived&&p.available<=p.threshold).length;return low>0&&{text:low+' low',tone:'alert'}}}
   items={list}
   getGame={p=>p.game}
   getAvailable={p=>Number(p.available||0)}
@@ -318,7 +316,7 @@ export function Inventory(ctx:Ctx){
   emptyText="No matching products."
   renderBody={group=><div className="tablewrap"><table><thead><tr>{['Category → Sub-type','Cost (Locked)','Selling price','Available','Reserved','Sold','Actions'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{group.items.map(p=><tr key={p.id}><td><div className="productcell"><ProductIcon name={p.name}/><span><b>{p.name}</b><small>{p.category} → {p.subtype}</small></span></div></td><td><span style={{display:'inline-flex',alignItems:'center',gap:5}}><Lock size={12} style={{color:'var(--muted)'}}/>{php(p.cost)}</span></td><td className="amount">{php(p.price)}</td><td className="amount">{p.available}</td><td>{p.reserved}</td><td>{p.sold}</td><td><div className="actions"><Button size="sm" onClick={()=>E(p)}><Pencil size={13}/>Edit price</Button><Button size="sm" onClick={()=>setPriceFor(p)}>Reseller prices</Button><Button size="sm" onClick={()=>setInstrProd(p)}>Instructions</Button>{p.available>0&&!p.archived&&<Button size="sm" variant="default" onClick={()=>go('Customer PO#'+p.id)}>Sell</Button>}<button aria-label={p.archived?'Restore product':'Archive product'} className="iconbtn ghost" onClick={()=>A(p)}>{p.archived?<RotateCcw size={15}/>:<Archive size={15}/>}</button></div></td></tr>)}</tbody></table></div>}
  />
- </section>
+ </CollapsiblePanel>
  {edit&&<Dialog title="Update selling price" close={()=>E(null)}>
   <p style={{marginBottom:12}}><b>{edit.name}</b> · {edit.game} → {edit.category} → {edit.subtype}</p>
   <div className="notice" style={{marginBottom:14}}>Price changes apply <b>only to currently unsold/available stock</b> (<span className="tabular">{edit.available}</span> units). Previously sold orders and historical profit records are never altered.</div>
@@ -387,6 +385,7 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search
  {showStats&&<div className="metrics">{metrics.map(([l,v,icon,foot],k)=><Metric key={l} label={l} value={v} foot={foot} icon={icon} color={['var(--accent)','var(--muted)','var(--text-secondary)','var(--good)'][k]} index={k} values={[]}/>)}</div>}
  <section className="panel">
   <CollapsibleGameGroups
+   id="my-stock"
    items={Array.from(productMap.values())}
    getGame={g=>g.game}
    getAvailable={g=>g.qty}

@@ -3,6 +3,7 @@ import Script from 'next/script'
 import './globals.css'
 import type {Metadata} from 'next'
 import {ThemeProvider} from '@/components/theme'
+import {LAYOUT_BOOT} from '@/lib/layout-state'
 
 export const metadata: Metadata = {
   title: 'MK Gaming Supply | Inventory workspace',
@@ -17,6 +18,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <Script id="stockpulse-theme-init" strategy="beforeInteractive">
           {themeScript}
+        </Script>
+        <Script id="layout-init" strategy="beforeInteractive">
+          {LAYOUT_BOOT}
         </Script>
         <ThemeProvider>{children}</ThemeProvider>
       </body>

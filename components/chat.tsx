@@ -3,6 +3,7 @@ import {useEffect,useMemo,useRef,useState} from 'react'
 import {CheckCircle2,ExternalLink,MessageSquare,PackagePlus,Paperclip,Plus,Search,Send,ShieldCheck,Trash2,UserPlus,Users,X} from 'lucide-react'
 import {Button} from './ui/button'
 import {Dialog} from './ui/dialog'
+import {Run} from './forms'
 import {type Ctx,type Row,Field,Status,date,isUnpaid,lastSeen,php,statusLabel} from './shared'
 import {SendStockDialog} from './send-stock'
 
@@ -33,6 +34,7 @@ export function ChatWidget(ctx: Ctx & { to: { id: string; n: number } }) {
   })
   const [draft, setDraft] = useState('')
   const [sendingStock, setSendingStock] = useState(false)
+  const [cancelId, setCancelId] = useState('')
   const [sending, setSending] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [approvingId, setApprovingId] = useState('')
@@ -280,7 +282,8 @@ export function ChatWidget(ctx: Ctx & { to: { id: string; n: number } }) {
         <button
           type="button"
           className="chat-launcher"
-          aria-label="Open chat"
+          aria-label={unread > 0 ? `Open chat, ${unread} unread` : 'Open chat'}
+          aria-expanded={false}
           onClick={() => {
             setOpen(true)
             setSeenCount(allMessages.length)
@@ -299,7 +302,7 @@ export function ChatWidget(ctx: Ctx & { to: { id: string; n: number } }) {
       )}
 
       {open && (
-        <section className="chat-drawer" aria-label="Chat messages">
+        <section id="chat-window" className="chat-drawer" aria-label="Chat messages">
           <aside className="chat-rail">
             <div className="chat-rail-head">
               <b>Messages</b>
@@ -446,7 +449,7 @@ export function ChatWidget(ctx: Ctx & { to: { id: string; n: number } }) {
                     <UserPlus size={13} /> Members ({Array.isArray(activeGroup.members) ? activeGroup.members.length : 0})
                   </Button>
                 )}
-                <button type="button" className="iconbtn ghost" aria-label="Close chat" onClick={() => setOpen(false)}>
+                <button type="button" className="iconbtn ghost" aria-label="Close chat" aria-expanded aria-controls="chat-window" onClick={() => setOpen(false)}>
                   <X size={16} />
                 </button>
               </div>
@@ -508,12 +511,31 @@ export function ChatWidget(ctx: Ctx & { to: { id: string; n: number } }) {
                           <Button size="sm" onClick={() => openOrder(m.order_id)}>
                             <ExternalLink size={12} /> Details
                           </Button>
+                          {isAdmin && m.sender_role === 'ADMIN' && orderStatus === 'Completed' && cancelId !== m.order_id && (
+                            <Button size="sm" onClick={() => setCancelId(m.order_id)}>
+                              <X size={12} /> Cancel order
+                            </Button>
+                          )}
                           {isReseller && orderStatus === 'Completed' && (
                             <Button size="sm" onClick={() => { setOpen(false); go('Manage Inventory') }}>
                               View in inventory
                             </Button>
                           )}
                         </div>
+                        {cancelId === m.order_id && orderStatus === 'Completed' && (
+                          <div className="paycard-confirm">
+                            <p>
+                              Cancel this order? The {m.order_qty} × {m.order_product} will leave their inventory and return to your stock. They may have already seen the codes.
+                              {liveOrder?.payment_status === 'Paid' && ' It is marked as paid, so return their money yourself.'}
+                            </p>
+                            <div className="actions" style={{ marginTop: 8, flexWrap: 'wrap' }}>
+                              <Run primary run={() => act('cancelSentStock', { id: m.order_id }, 'Order cancelled · stock returned to your inventory').then(() => setCancelId(''))}>
+                                Yes, cancel order
+                              </Run>
+                              <Button onClick={() => setCancelId('')}>Keep order</Button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

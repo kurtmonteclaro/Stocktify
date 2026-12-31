@@ -2,24 +2,24 @@
 
 :root {
   color-scheme: light;
-  --bg: #f7f7f8;
+  --bg: #f0efec;
   --surface: #ffffff;
-  --surface-subtle: #f1f1f3;
-  --surface-hover: #f1f1f3;
+  --surface-subtle: #f6f5f2;
+  --surface-hover: #f3f1ec;
   --side: #ffffff;
   --topbar: rgba(255, 255, 255, 0.88);
-  --border: #e4e4e7;
-  --border-subtle: #eeeef0;
-  --border-strong: #cfcfd4;
-  --text: #141416;
-  --text-secondary: #3f3f46;
-  --muted: #6b6b74;
-  --muted-soft: #9d9da6;
+  --border: #dfdcd5;
+  --border-subtle: #ebe8e2;
+  --border-strong: #c9c5bc;
+  --text: #171614;
+  --text-secondary: #45423c;
+  --muted: #69655d;
+  --muted-soft: #a19c92;
   --input-bg: #ffffff;
-  --accent: #18181b;
-  --accent-hover: #3a3a40;
-  --accent-soft: rgba(24, 24, 27, 0.06);
-  --accent-border: rgba(24, 24, 27, 0.2);
+  --accent: #835d0c;
+  --accent-hover: #6b4b08;
+  --accent-soft: rgba(201, 154, 46, 0.13);
+  --accent-border: rgba(160, 117, 24, 0.38);
   --accent-fg: #ffffff;
   --good: #0f766e;
   --good-bg: rgba(15, 118, 110, 0.08);
@@ -30,11 +30,11 @@
   --bad: #be123c;
   --bad-bg: rgba(190, 18, 60, 0.07);
   --bad-border: rgba(190, 18, 60, 0.18);
-  --chart-grid: #e4e4e7;
-  --chart-track: #e4e4e7;
-  --chart-primary: #18181b;
+  --chart-grid: #dfdcd5;
+  --chart-track: #dfdcd5;
+  --chart-primary: #b98a24;
   --chart-secondary: #0f766e;
-  --chart-tertiary: #a1a1aa;
+  --chart-tertiary: #a19c92;
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
   --shadow-modal: 0 24px 64px rgba(15, 23, 42, 0.16);
   --overlay: rgba(15, 15, 17, 0.5);
@@ -52,18 +52,18 @@ html.dark {
   --surface-hover: #1f1f23;
   --side: #111113;
   --topbar: rgba(17, 17, 19, 0.88);
-  --border: rgba(255, 255, 255, 0.08);
-  --border-subtle: rgba(255, 255, 255, 0.05);
-  --border-strong: rgba(255, 255, 255, 0.14);
-  --text: #ececef;
-  --text-secondary: #bdbdc5;
-  --muted: #92929c;
-  --muted-soft: #6c6c76;
+  --border: rgba(240, 230, 208, 0.1);
+  --border-subtle: rgba(240, 230, 208, 0.06);
+  --border-strong: rgba(240, 230, 208, 0.18);
+  --text: #f0eeea;
+  --text-secondary: #c4c0b8;
+  --muted: #9a958b;
+  --muted-soft: #726e66;
   --input-bg: #0f0f11;
-  --accent: #dcdce2;
-  --accent-hover: #ffffff;
-  --accent-soft: rgba(220, 220, 226, 0.09);
-  --accent-border: rgba(220, 220, 226, 0.24);
+  --accent: #d9ae4a;
+  --accent-hover: #ecc76a;
+  --accent-soft: rgba(217, 174, 74, 0.11);
+  --accent-border: rgba(217, 174, 74, 0.32);
   --accent-fg: #141416;
   --good: #5eead4;
   --good-bg: rgba(94, 234, 212, 0.09);
@@ -76,9 +76,9 @@ html.dark {
   --bad-border: rgba(242, 139, 149, 0.22);
   --chart-grid: rgba(255, 255, 255, 0.07);
   --chart-track: rgba(255, 255, 255, 0.08);
-  --chart-primary: #dcdce2;
+  --chart-primary: #d9ae4a;
   --chart-secondary: #5eead4;
-  --chart-tertiary: #6c6c76;
+  --chart-tertiary: #726e66;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
   --shadow-modal: 0 24px 72px rgba(0, 0, 0, 0.56);
   --overlay: rgba(0, 0, 0, 0.65);
@@ -276,7 +276,7 @@ input[type="number"] {
 }
 
 .brandpulse {
-  color: var(--muted);
+  color: var(--accent);
 }
 
 .brandmark {
@@ -321,19 +321,6 @@ input[type="number"] {
   .landing-nav .brandword {
     display: none;
   }
-}
-
-/* Brushed-silver primary button, taken from the logo lettering. */
-html.dark .btn.primary,
-.landing-hero .btn.primary {
-  background-image: linear-gradient(180deg, #ffffff, #c6c6ce);
-  border-color: #dcdce2;
-  color: #141416;
-}
-
-html.dark .btn.primary:hover:not(:disabled),
-.landing-hero .btn.primary:hover {
-  background-image: linear-gradient(180deg, #ffffff, #e4e4e8);
 }
 
 .workspaceid {
@@ -622,32 +609,6 @@ html.dark .btn.primary:hover:not(:disabled),
   font-variant-numeric: tabular-nums;
 }
 
-.order-alert {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 11px 16px;
-  margin-bottom: 18px;
-  border-radius: 9px;
-  border: 1px solid var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--text);
-  font-size: 13px;
-}
-
-.order-alert > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.order-alert svg {
-  color: var(--accent);
-  flex-shrink: 0;
-}
-
 .topavatar {
   width: 28px;
   height: 28px;
@@ -724,16 +685,22 @@ select {
   border-color: var(--border-strong);
 }
 
+/* Every confirm button is gold with black text, in light and dark. */
 .btn.primary {
-  color: var(--accent-fg);
-  background: var(--accent);
-  border-color: var(--accent);
+  background: linear-gradient(180deg, #ecca72, #c6962c);
+  border-color: #b98a24;
+  color: #171614;
   font-weight: 560;
 }
 
-.btn.primary:hover {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+.btn.primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #f5d98d, #d3a43a);
+  border-color: #c6962c;
+  color: #171614;
+}
+
+.btn.primary:active:not(:disabled) {
+  background: #b98a24;
 }
 
 .ghost,
@@ -3048,7 +3015,7 @@ html.dark .stepper > span.done b {
   transform: translateX(-50%);
   width: 760px;
   height: 400px;
-  background: radial-gradient(ellipse at center, rgba(220, 220, 226, 0.1) 0%, rgba(220, 220, 226, 0.02) 50%, transparent 72%);
+  background: radial-gradient(ellipse at center, rgba(217, 174, 74, 0.13) 0%, rgba(217, 174, 74, 0.02) 50%, transparent 72%);
   pointer-events: none;
 }
 
@@ -4067,4 +4034,524 @@ html.dark .stepper > span.done b {
 
 .presence i.on {
   background: var(--good);
+}
+
+/* Collapsible panels */
+.cpanel {
+  margin-bottom: 12px;
+  overflow: hidden;
+}
+
+.dashboardgrid > .cpanel,
+.commercegrid > .cpanel,
+.settingsgrid .cpanel {
+  margin-bottom: 0;
+}
+
+.dashboardgrid,
+.commercegrid,
+.settingsgrid {
+  align-items: start;
+}
+
+.cpanel-full {
+  grid-column: 1 / -1;
+}
+
+.cpanel-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 42px;
+  padding: 5px 8px 5px 6px;
+}
+
+.cpanel-head h2 {
+  font-size: 13.5px;
+  min-width: 0;
+}
+
+.cpanel-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+
+.cpanel-toggle:hover {
+  background: var(--surface-hover);
+}
+
+.cpanel-toggle svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.cpanel-chev,
+.gameacc-chev {
+  transition: transform var(--t);
+}
+
+[aria-expanded="false"] > .cpanel-chev,
+[aria-expanded="false"] .gameacc-chev {
+  transform: rotate(-90deg);
+}
+
+.gameacc-chev,
+[aria-expanded="true"] .gameacc-chev {
+  transform: none;
+}
+
+.cpanel-badges {
+  flex: 1 1 40px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-right: auto;
+}
+
+.countpill {
+  white-space: nowrap;
+}
+
+.alertpill {
+  color: var(--warn);
+  border-color: currentColor;
+  background: transparent;
+}
+
+.cpanel-pin {
+  opacity: 0.4;
+}
+
+.cpanel-pin:hover,
+.cpanel-pin:focus-visible {
+  opacity: 1;
+}
+
+.cpanel-pin[aria-pressed="true"] {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.cpanel-pin[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+.cpanel-body[data-closed],
+.cpanel-actions[data-closed] {
+  display: none;
+}
+
+.cpanel-pad {
+  padding: 8px 16px 16px;
+}
+
+.cpanel-bare {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.cpanel-bare .metrics,
+.cpanel-bare .summarygrid {
+  margin: 0;
+  padding: 0 10px 10px;
+}
+
+.cpanel .tablewrap th {
+  border-top: 0;
+}
+
+.chartpanel,
+.stockpanel {
+  min-height: 0;
+}
+
+.modal .cpanel {
+  margin: 10px 0 0;
+}
+
+.filterrow {
+  padding-top: 0;
+}
+
+/* Tailwind also has a class called "outline", which drew a second line around these buttons. */
+.btn.outline:not(:focus-visible) {
+  outline: 0;
+}
+
+/* Compact spacing */
+.content {
+  padding-top: 18px;
+}
+
+.pagehead {
+  margin-bottom: 14px;
+}
+
+.shell h1 {
+  font-size: 20px;
+}
+
+.shell .metrics,
+.shell .summarygrid,
+.shell .dashboardgrid,
+.shell .commercegrid,
+.shell .settingsgrid {
+  gap: 10px;
+}
+
+.shell .dashboardgrid {
+  margin-bottom: 12px;
+}
+
+.shell .metric {
+  padding: 12px 14px;
+}
+
+.shell .metricnum {
+  font-size: 20px;
+}
+
+.shell .toolbar {
+  padding: 8px 14px;
+}
+
+.shell .toolbar.filterrow {
+  padding-top: 0;
+}
+
+.shell .pagination {
+  padding: 8px 14px;
+}
+
+.shell .tabs {
+  margin-bottom: 12px;
+}
+
+.shell td {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.shell th {
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+
+.shell .gameacc-wrap {
+  padding: 4px 14px 14px;
+}
+
+.shell .gameacc-list {
+  gap: 6px;
+}
+
+.shell .gameacc-head {
+  padding: 7px 12px;
+}
+
+.shell .cataloggrid {
+  padding: 8px 14px 14px;
+  gap: 8px;
+}
+
+.shell .cpanel-pad .cataloggrid {
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+
+.shell .settings-card-body {
+  padding: 8px 16px 16px;
+}
+
+.shell .settings-card:not(.cpanel) .settings-card-body {
+  padding: 14px 16px;
+}
+
+.shell .settings-card-foot {
+  padding: 10px 16px;
+}
+
+.shell .settings-stack {
+  gap: 10px;
+}
+
+.shell .footer {
+  margin-top: 16px;
+  padding-top: 12px;
+}
+
+/* Ultra: more rows on screen */
+[data-density="ultra"] .content {
+  padding-top: 12px;
+}
+
+[data-density="ultra"] .pagehead {
+  margin-bottom: 8px;
+}
+
+[data-density="ultra"] .shell .pagehead p,
+[data-density="ultra"] .metricfoot,
+[data-density="ultra"] .metric .spark {
+  display: none;
+}
+
+[data-density="ultra"] .cpanel {
+  margin-bottom: 6px;
+}
+
+[data-density="ultra"] .cpanel-head {
+  min-height: 34px;
+  padding-top: 1px;
+  padding-bottom: 1px;
+}
+
+[data-density="ultra"] .shell .metric {
+  padding: 7px 10px;
+}
+
+[data-density="ultra"] .shell .metricnum {
+  font-size: 16px;
+  margin: 2px 0 0;
+}
+
+[data-density="ultra"] .shell td {
+  padding-top: 3px;
+  padding-bottom: 3px;
+  font-size: 12px;
+}
+
+[data-density="ultra"] .shell th {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+[data-density="ultra"] .shell td .producticon,
+[data-density="ultra"] .shell .gameacc-icon {
+  display: none;
+}
+
+[data-density="ultra"] .shell .toolbar {
+  padding-top: 4px;
+  padding-bottom: 6px;
+}
+
+[data-density="ultra"] .shell .gameacc-head {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+[data-density="ultra"] .shell .catalogcard {
+  padding: 8px 10px;
+  gap: 4px;
+}
+
+/* Layout buttons in the top bar */
+.layoutbar {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+
+.layoutbar button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.layoutbar button + button {
+  border-left: 1px solid var(--border);
+}
+
+.layoutbar button:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.layoutbar button[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.layoutbar button:focus-visible,
+.cpanel-toggle:focus-visible,
+.gameacc-head:focus-visible,
+.attention button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+@media (max-width: 1280px) {
+  .layoutbar span,
+  .topdate {
+    display: none;
+  }
+}
+
+/* What needs the admin now. Never collapses. */
+.attention {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-bottom: 12px;
+  padding: 6px 10px;
+  border: 1px solid var(--accent-border);
+  border-radius: 9px;
+  background: var(--accent-soft);
+  font-size: 12.5px;
+}
+
+.attention button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--accent-border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.attention button:hover {
+  background: var(--surface-hover);
+}
+
+.attention svg {
+  color: var(--accent);
+}
+
+/* Side menu, minimized to icons */
+@media (min-width: 961px) {
+  [data-rail="on"] .sidebar {
+    width: 58px;
+  }
+  [data-rail="on"] .mainarea {
+    margin-left: 58px;
+  }
+  [data-rail="on"] .pendingtabs {
+    left: 74px;
+  }
+  [data-rail="on"] .sidebar :is(.brandword, .workspaceid, .navcaption, .environment, .navitem > span, .profilebtn > span:not(.avatar), .profilebtn > svg) {
+    display: none;
+  }
+  [data-rail="on"] .brandrow {
+    padding: 0 8px;
+    justify-content: center;
+  }
+  [data-rail="on"] .sidebar nav {
+    padding: 10px 8px 0;
+  }
+  [data-rail="on"] .sidefoot {
+    padding: 10px 8px;
+  }
+  [data-rail="on"] :is(.navitem, .profilebtn) {
+    position: relative;
+    justify-content: center;
+  }
+  [data-rail="on"] .navitem em {
+    position: absolute;
+    top: 0;
+    right: 0;
+    padding: 0 4px;
+    font-size: 9.5px;
+    background: var(--surface);
+  }
+}
+
+/* Minimized purchase orders */
+.modalhead-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.draftpill {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--accent-border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-modal);
+}
+
+.pendingtabs .draftpill button {
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.pendingtabs .draftpill button.iconbtn {
+  display: inline-grid;
+  padding: 4px;
+  margin-right: 4px;
+}
+
+.pendingtabs .draftpill svg {
+  color: var(--accent);
+}
+
+@media (max-width: 960px) {
+  .content {
+    padding-top: 12px;
+  }
+  .layoutbar button {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+  .cpanel-toggle {
+    min-height: 40px;
+  }
+}
+
+/* On phones, popups open as a sheet from the bottom */
+@media (max-width: 640px) {
+  .modal,
+  .modal.modal-wide,
+  .modal:has(> :is(.postepper, .sellto)) {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    max-height: 92dvh;
+    transform: none;
+    border-radius: 14px 14px 0 0;
+    border-width: 1px 0 0;
+    padding-bottom: max(18px, env(safe-area-inset-bottom));
+  }
+  .layoutbar-link,
+  .topbar .rolebadge,
+  .topbar .topright > .crumbdivider {
+    display: none !important;
+  }
+  .topright {
+    gap: 6px;
+  }
+  /* Keep the pills at the bottom from covering each other. */
+  .chat-launcher small.presence {
+    display: none !important;
+  }
+  .pendingtabs .draftpill button:not(.iconbtn) {
+    max-width: 205px;
+    padding-right: 4px;
+    gap: 7px;
+  }
+  .shell:has(.paypanel-tab) .pendingtabs > :nth-child(2) {
+    margin-bottom: 46px;
+  }
 }

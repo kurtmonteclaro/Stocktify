@@ -1,12 +1,12 @@
 'use client'
 import {useEffect,useState} from 'react'
-import {AlertTriangle,CheckCircle2,Clock,Copy,Download,KeyRound} from 'lucide-react'
+import {AlertTriangle,CheckCircle2,Clock,Copy,Download,FilePen,KeyRound,X} from 'lucide-react'
 import {Button} from './ui/button'
 import {Dialog} from './ui/dialog'
 import {Run} from './forms'
 import {copyImageToClipboard} from './gallery'
 import {DeliveryCard,PriceBreakdown} from './orders'
-import {type Ctx,type Row,Field,isPendingSale,orderNetTotal,orderProfit,php,statusLabel} from './shared'
+import {type Ctx,type Row,type SaleDraft,Field,isPendingSale,orderNetTotal,orderProfit,php,statusLabel} from './shared'
 
 async function post(op: string, input: Row) {
   const r = await fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op, input }) })
@@ -177,11 +177,26 @@ export function CustomerOrderDialog({ order, act, toast, close, newOrder }: Ctx 
 }
 
 /** Minimized customer orders that still wait for payment. Built from saved orders, so they survive a page refresh. */
-export function PendingOrderTabs({ orders, openId, open, more }: { orders: Row[]; openId: string; open: (id: string) => void; more: () => void }) {
+export function PendingOrderTabs({ orders, openId, open, more, drafts, openDraft, dropDraft }: { orders: Row[]; openId: string; open: (id: string) => void; more: () => void; drafts: SaleDraft[]; openDraft: (draft: SaleDraft) => void; dropDraft: (draft: SaleDraft) => void }) {
   const list = orders.filter((o) => isPendingSale(o) && o.id !== openId)
-  if (!list.length) return null
+  if (!list.length && !drafts.length) return null
   return (
-    <div className="pendingtabs" aria-label="Orders waiting for payment">
+    <div className="pendingtabs" role="group" aria-label="Minimized orders">
+      {drafts.map((draft) => (
+        <div className="draftpill" key={draft.request}>
+          <button type="button" onClick={() => openDraft(draft)} title="Open this draft again">
+            <FilePen size={15} />
+            <span>
+              <b>{draft.label}</b>
+              <small>Draft, not created</small>
+            </span>
+            <b>{php(draft.total, true)}</b>
+          </button>
+          <button type="button" className="iconbtn ghost" aria-label={`Discard draft ${draft.label}`} title="Discard draft" onClick={() => dropDraft(draft)}>
+            <X size={14} />
+          </button>
+        </div>
+      ))}
       {list.slice(0, 3).map((o) => (
         <button type="button" key={o.id} onClick={() => open(o.id)} title={`${o.buyer} · ${o.product_name}`}>
           <Clock size={15} />

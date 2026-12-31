@@ -101,3 +101,34 @@ test('The sign-up trigger marks new resellers as pending and keeps existing acco
   await db.tx((q) => setAccountRole(q, r, 'RESELLER'))
   assert.equal((await titles(admin)).filter((t) => t === 'New reseller registration').length, 1, 'one notice per request')
 })
+
+test('Admin can cancel stock sent in chat only while the reseller still has all of it', async () => {
+  const { db, admin, old, a, user, titles } = await setup()
+  const as = async (who: string, op: string, input: unknown) => (await action(await user(who), op, input)) as any
+  const send = async (paid: boolean, op = 'sendStockInChat') => (await as(admin, op, { request: randomUUID(), reseller: old, product: a.id, qty: 1, price: 7500, method: 'Cash', paid })).id
+  const left = async () => (await one(db, "select count(*)::int n from inventory_items where product_id=$1 and state='Available'", [a.id]))!.n
+  const env = process.env as Record<string, string | undefined>, before = env.NODE_ENV
+  env.NODE_ENV = 'production'
+  try {
+    for (const paid of [false, true]) {
+      const id = await send(paid)
+      assert.equal(await left(), 3)
+      await assert.rejects(as(old, 'cancelSentStock', { id }), /Access denied/)
+      await as(admin, 'cancelSentStock', { id })
+      assert.equal(await left(), 4)
+      assert.equal((await one(db, 'select status from purchase_orders where id=$1', [id]))!.status, 'Cancelled')
+      assert.equal((await rows(db, 'select 1 from transactions where purchase_id=$1', [id])).length, 0)
+      assert.equal((await snapshot(await user(old))).stock.length, 0)
+      await assert.rejects(as(admin, 'cancelSentStock', { id }), /already be cancelled/)
+    }
+    assert.ok((await titles(old)).includes('Order cancelled by Admin · stock returned'))
+    const sold = await send(false)
+    await db.query("update reseller_inventory set state='Sold' where order_id=$1", [sold])
+    await assert.rejects(as(admin, 'cancelSentStock', { id: sold }), /already sold/)
+    const other = await send(false, 'sellToReseller')
+    await assert.rejects(as(admin, 'cancelSentStock', { id: other }), /sent through messages/)
+    assert.equal(await left(), 2)
+  } finally {
+    env.NODE_ENV = before
+  }
+})

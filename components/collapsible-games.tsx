@@ -1,7 +1,8 @@
 'use client'
-import {useMemo,useState,type ReactNode} from 'react'
+import {useId,useMemo,type ReactNode} from 'react'
 import {ChevronDown,ChevronsDownUp,ChevronsUpDown,Gamepad2} from 'lucide-react'
 import {Button} from './ui/button'
+import {PanelBadges,layout,useLayout,usePanel,type Badge} from './panels'
 import {Empty} from './shared'
 
 export type GameGroup<T> = {
@@ -11,7 +12,33 @@ export type GameGroup<T> = {
   subtypeCount: number
 }
 
+function GameCard({ panelKey, defaultOpen, title, count, badge, children }: { panelKey: string; defaultOpen: boolean; title: ReactNode; count: number; badge?: Badge; children: ReactNode }) {
+  const { open, toggle } = usePanel(panelKey, { defaultOpen })
+  const bodyId = useId()
+  return (
+    <div className="gameacc-card" data-panel={panelKey}>
+      <button type="button" className="gameacc-head" aria-expanded={open} aria-controls={bodyId} onClick={toggle}>
+        <span className="gameacc-title">
+          <span className="gameacc-icon">
+            <Gamepad2 size={15} strokeWidth={1.75} />
+          </span>
+          {title}
+        </span>
+        <span className="gameacc-meta">
+          <PanelBadges items={[badge, `${count.toLocaleString()} avail`]} />
+          <ChevronDown size={16} className="gameacc-chev" />
+        </span>
+      </button>
+      <div id={bodyId} className="gameacc-body cpanel-body" data-closed={!open || undefined}>
+        {children}
+      </div>
+    </div>
+  )
+}
+
 export function CollapsibleGameGroups<T>({
+  id,
+  getBadge,
   items,
   getGame,
   getAvailable,
@@ -20,6 +47,10 @@ export function CollapsibleGameGroups<T>({
   defaultExpanded = true,
   emptyText = 'No available items.',
 }: {
+  /** Name used to remember which games are open. */
+  id: string
+  /** Shown on the game row even when it is closed, for example "2 low". */
+  getBadge?: (group: GameGroup<T>) => Badge
   items: T[]
   getGame: (item: T) => string
   getAvailable: (item: T) => number
@@ -51,34 +82,13 @@ export function CollapsibleGameGroups<T>({
       .sort((a, b) => a.game.localeCompare(b.game))
   }, [items, getGame, getAvailable, getSubtypeKey])
 
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
-    if (defaultExpanded) return {}
-    const init: Record<string, boolean> = {}
-    for (const g of groups) init[g.game] = true
-    return init
-  })
-
-  const isExpanded = (game: string) => (defaultExpanded ? !collapsed[game] : collapsed[game] === false)
-
-  const toggle = (game: string) => {
-    setCollapsed((prev) => ({ ...prev, [game]: isExpanded(game) }))
-  }
-
-  const expandAll = () => {
-    const next: Record<string, boolean> = {}
-    for (const g of groups) next[g.game] = false
-    setCollapsed(next)
-  }
-
-  const collapseAll = () => {
-    const next: Record<string, boolean> = {}
-    for (const g of groups) next[g.game] = true
-    setCollapsed(next)
-  }
+  const saved = useLayout()
+  const keyOf = (game: string) => `${id}/${game}`
+  const setEvery = (open: boolean) => layout.setOpen(groups.map((g) => keyOf(g.game)), open)
 
   if (!groups.length) return <Empty>{emptyText}</Empty>
 
-  const allExpanded = groups.every((g) => isExpanded(g.game))
+  const allExpanded = groups.every((g) => saved.panels[keyOf(g.game)] ?? defaultExpanded)
 
   return (
     <div className="gameacc-wrap">
@@ -88,7 +98,7 @@ export function CollapsibleGameGroups<T>({
           <span className="tabular">{groups.reduce((n, g) => n + g.totalAvailable, 0).toLocaleString()}</span> total available
         </small>
         <div className="actions">
-          <Button size="sm" variant="ghost" onClick={allExpanded ? collapseAll : expandAll}>
+          <Button size="sm" variant="ghost" onClick={() => setEvery(!allExpanded)}>
             {allExpanded ? (
               <>
                 <ChevronsDownUp size={13} /> Collapse all
@@ -103,34 +113,25 @@ export function CollapsibleGameGroups<T>({
       </div>
 
       <div className="gameacc-list">
-        {groups.map((group) => {
-          const open = isExpanded(group.game)
-          return (
-            <div className="gameacc-card" key={group.game}>
-              <button
-                type="button"
-                className="gameacc-head"
-                aria-expanded={open}
-                onClick={() => toggle(group.game)}
-              >
-                <span className="gameacc-title">
-                  <span className="gameacc-icon">
-                    <Gamepad2 size={15} strokeWidth={1.75} />
-                  </span>
-                  <b>{group.game}</b>
-                  <small>
-                    {group.subtypeCount} {group.subtypeCount === 1 ? 'subtype' : 'subtypes'}
-                  </small>
-                </span>
-                <span className="gameacc-meta">
-                  <span className="countpill">{group.totalAvailable.toLocaleString()} avail</span>
-                  <ChevronDown size={16} className={'gameacc-chev ' + (open ? 'open' : '')} />
-                </span>
-              </button>
-              {open && <div className="gameacc-body">{renderBody(group)}</div>}
-            </div>
-          )
-        })}
+        {groups.map((group) => (
+          <GameCard
+            key={group.game}
+            panelKey={keyOf(group.game)}
+            defaultOpen={defaultExpanded}
+            count={group.totalAvailable}
+            badge={getBadge?.(group)}
+            title={
+              <>
+                <b>{group.game}</b>
+                <small>
+                  {group.subtypeCount} {group.subtypeCount === 1 ? 'subtype' : 'subtypes'}
+                </small>
+              </>
+            }
+          >
+            {renderBody(group)}
+          </GameCard>
+        ))}
       </div>
     </div>
   )

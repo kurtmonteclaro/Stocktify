@@ -5,7 +5,9 @@ import {BrandFull,BrandLogo} from './brand'
 export {BrandFull,BrandLogo}
 export type Row=Record<string,any>
 export type Data={user:Row,testTools?:boolean,testProducts?:Row[],paymongoEnabled?:boolean,products:Row[],shopListings?:Row[],orders:Row[],resellers:Row[],stock:Row[],notifications:Row[],settings:Row,merchant:Row,sheet:Row|null,pricing:Row[],qrChannels?:Row[],merchantQrChannels?:Row[],instructions?:Row[],defectiveReports?:Row[],gallery?:Row[],chatGroups?:Row[],chatPeers?:Row[],chatMessages?:Row[],messagePresets?:Row[],merchantName:string}
-export type Ctx={d:Data,go:(v:string)=>void,refresh:()=>Promise<void>,act:(op:string,input?:unknown,msg?:string)=>Promise<any>,toast:(m:string)=>void,openOrder:(id:string)=>void,openSale:(id:string)=>void,openChat:(resellerId:string)=>void,reviewReseller:(id:string)=>void}
+export type Ctx={d:Data,go:(v:string)=>void,refresh:()=>Promise<void>,act:(op:string,input?:unknown,msg?:string)=>Promise<any>,toast:(m:string)=>void,openOrder:(id:string)=>void,openSale:(id:string)=>void,openChat:(resellerId:string)=>void,reviewReseller:(id:string)=>void,keepDraft:(draft:SaleDraft)=>void}
+/** A purchase order that was minimized before it was created. Nothing is saved or reserved yet. */
+export type SaleDraft={request:string,label:string,total:number,form:Row}
 export const php=(c:number,dec=false)=>new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP',minimumFractionDigits:dec?2:0,maximumFractionDigits:dec?2:2}).format(Number(c||0)/100)
 export function orderNetTotal(o:Row):number{
  const discount=Math.max(0,Number(o.discount||0))

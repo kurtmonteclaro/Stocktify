@@ -30,7 +30,7 @@ export function PaymentPanel({ d, act, openOrder, alert }: Ctx & { alert: number
 
   if (!open) {
     return (
-      <button type="button" className="paypanel-tab" onClick={() => setOpen(true)}>
+      <button type="button" className="paypanel-tab" aria-expanded={false} onClick={() => setOpen(true)}>
         <ShieldCheck size={16} /> Verify payments
         {waiting.length > 0 && <em className="chat-badge">{waiting.length}</em>}
       </button>
@@ -38,12 +38,12 @@ export function PaymentPanel({ d, act, openOrder, alert }: Ctx & { alert: number
   }
 
   return (
-    <section className="paypanel" aria-label="Verify payments">
+    <section id="verify-payments" className="paypanel" aria-label="Verify payments">
       <header>
         <b>
           <ShieldCheck size={16} /> Verify payments
         </b>
-        <button type="button" className="iconbtn ghost" aria-label="Minimize" title="Minimize" onClick={() => setOpen(false)}>
+        <button type="button" className="iconbtn ghost" aria-label="Minimize" aria-expanded aria-controls="verify-payments" title="Minimize" onClick={() => setOpen(false)}>
           <Minus size={16} />
         </button>
       </header>

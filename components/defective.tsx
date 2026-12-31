@@ -3,6 +3,7 @@ import {useMemo,useState} from 'react'
 import {AlertTriangle,CheckCircle2,Copy,Download,RefreshCw,StickyNote,Wallet} from 'lucide-react'
 import {Button} from './ui/button'
 import {Dialog} from './ui/dialog'
+import {CollapsiblePanel} from './panels'
 import {Form,val} from './forms'
 import {Metric} from './dashboard'
 import {type Ctx,type Row,Empty,Field,ProductIcon,SearchBox,SectionTitle,Status,csv,date,php} from './shared'
@@ -74,6 +75,14 @@ export function DefectiveLog(ctx: Ctx) {
         </Button>
       </SectionTitle>
 
+      <CollapsiblePanel
+        id="defective-numbers"
+        bare
+        defaultCollapsed
+        title="Totals"
+        icon={Wallet}
+        summaryBadge={[pendingReports.length > 0 && { text: `${pendingReports.length} pending`, tone: 'alert' }, `${php(pendingRefundDue, true)} refund due`]}
+      >
       <div className="metrics">
         <Metric
           label="Pending defective"
@@ -112,6 +121,7 @@ export function DefectiveLog(ctx: Ctx) {
           values={[]}
         />
       </div>
+      </CollapsiblePanel>
 
       <div className="tabs">
         {(
@@ -128,7 +138,7 @@ export function DefectiveLog(ctx: Ctx) {
         ))}
       </div>
 
-      <section className="panel">
+      <CollapsiblePanel id="defective-reports" title="Reports" icon={AlertTriangle} summaryBadge={[list.length, pendingReports.length > 0 && { text: `${pendingReports.length} pending`, tone: 'alert' }]}>
         <div className="toolbar">
           <SearchBox value={search} set={setSearch} placeholder="Search order ID, reseller, product, code, or notes…" />
         </div>
@@ -232,7 +242,7 @@ export function DefectiveLog(ctx: Ctx) {
           </table>
           {!list.length && <Empty>No defective items logged.</Empty>}
         </div>
-      </section>
+      </CollapsiblePanel>
 
       {replaceTarget && (
         <Dialog title={`Replace defective stock · ${replaceTarget.order_id}`} close={() => setReplaceTarget(null)}>

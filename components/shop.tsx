@@ -3,6 +3,7 @@ import {useEffect,useState} from 'react'
 import {CreditCard,Download,ShoppingBag,ShoppingCart,Store} from 'lucide-react'
 import {Button} from './ui/button'
 import {Form,val} from './forms'
+import {CollapsiblePanel} from './panels'
 import {type Ctx,type Row,Empty,Field,ProductIcon,SearchBox,SectionTitle,Status,php} from './shared'
 
 export function CustomerShop(ctx: Ctx) {
@@ -77,16 +78,7 @@ export function CustomerShop(ctx: Ctx) {
         subtitle="Browse verified reseller listings and pay directly using the selected reseller's payment QR."
       />
 
-      <section className="panel" style={{ marginBottom: 18 }}>
-        <div className="panelheader">
-          <div>
-            <h2>
-              <ShoppingBag /> Reseller marketplace
-            </h2>
-            <p>Only currently available reseller stock is displayed</p>
-          </div>
-          <span className="countpill">{filtered.length}</span>
-        </div>
+      <CollapsiblePanel id="shop-items" title="Items for sale" icon={ShoppingBag} summaryBadge={[filtered.length, (search || resellerFilter) && { text: 'Filtered', tone: 'alert' }]}>
         <div className="toolbar">
           <SearchBox value={search} set={setSearch} placeholder="Search products, games, or resellers…" />
           <select
@@ -133,13 +125,11 @@ export function CustomerShop(ctx: Ctx) {
           })}
         </div>
         {!filtered.length && <Empty>No reseller products are currently available.</Empty>}
-      </section>
+      </CollapsiblePanel>
 
       <div className="commercegrid">
-        <section className="panel formpanel">
-          <h2>
-            <ShoppingCart /> Place order
-          </h2>
+        <CollapsiblePanel id="shop-order" title="Place order" icon={ShoppingCart} summaryBadge={selected ? `${qty} × ${selected.product_name}` : 'Nothing chosen'}>
+          <div className="cpanel-pad">
           <Form
             label="Place order with reseller"
             run={async (f) => {
@@ -190,12 +180,11 @@ export function CustomerShop(ctx: Ctx) {
               <textarea name="notes" rows={2} placeholder="Delivery handle, account ID, or notes" />
             </Field>
           </Form>
-        </section>
+          </div>
+        </CollapsiblePanel>
 
-        <section className="panel formpanel summarycard">
-          <h2>
-            <CreditCard /> Order summary
-          </h2>
+        <CollapsiblePanel id="shop-summary" title="Order summary" icon={CreditCard} pinned summaryBadge={php(total, true)}>
+          <div className="cpanel-pad summarycard">
           <div className="kv">
             <span>Reseller</span>
             <b>
@@ -239,7 +228,8 @@ export function CustomerShop(ctx: Ctx) {
               </div>
             )
           )}
-        </section>
+          </div>
+        </CollapsiblePanel>
       </div>
     </>
   )

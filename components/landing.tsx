@@ -160,6 +160,7 @@ export function LandingPage({ items }: { items: PublicCatalogItem[] }) {
 
           <section className="panel">
             <CollapsibleGameGroups
+              id="home"
               items={filtered}
               getGame={(r) => r.game}
               getAvailable={(r) => r.available}

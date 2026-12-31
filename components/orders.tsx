@@ -1,11 +1,12 @@
 'use client'
-import {useCallback,useEffect,useMemo,useState} from 'react'
-import {AlertTriangle,ArrowDownToLine,CheckCircle2,ChevronDown,ChevronLeft,ChevronRight,Copy,Download,ExternalLink,FileText,Image as ImageIcon,Plus,QrCode,RefreshCw,Settings2,ShoppingCart,StickyNote} from 'lucide-react'
+import {useCallback,useEffect,useMemo,useRef,useState} from 'react'
+import {AlertTriangle,ArrowDownToLine,CheckCircle2,ChevronLeft,ChevronRight,Copy,Download,ExternalLink,FileText,Image as ImageIcon,Plus,QrCode,RefreshCw,Settings2,ShoppingCart,StickyNote} from 'lucide-react'
 import {Button} from './ui/button'
 import {Dialog} from './ui/dialog'
+import {CollapsiblePanel,FilterBar} from './panels'
 import {Form,Run,val} from './forms'
 import {ItemGalleryDialog,copyImageToClipboard} from './gallery'
-import {type Ctx,type Row,Brand,Empty,Field,ProductIcon,SectionTitle,SearchBox,Status,csv,date,download,isUnpaid,needsVerification,php,receipt,statusLabel,upload,timestamp} from './shared'
+import {type Ctx,type Row,type SaleDraft,Brand,Empty,Field,ProductIcon,SectionTitle,SearchBox,Status,csv,date,download,isUnpaid,needsVerification,php,receipt,statusLabel,upload,timestamp} from './shared'
 
 import {formatCodes,parseAccount} from '@/lib/account-format'
 
@@ -135,6 +136,8 @@ export function Orders(ctx: Ctx & { view: string; owner?: string }) {
           ? +new Date(a.created_at) - +new Date(b.created_at)
           : +new Date(b.created_at) - +new Date(a.created_at),
     )
+  const panelId = ctx.owner ? 'reseller-orders' : view === 'Transactions' ? 'transactions' : 'orders'
+  const waitingDefects = (d.defectiveReports || []).filter((r) => r.status === 'Pending').length
   const pages = Math.max(1, Math.ceil(list.length / 12))
   const index = Math.min(page, pages - 1)
 
@@ -194,21 +197,35 @@ export function Orders(ctx: Ctx & { view: string; owner?: string }) {
               }}
             >
               {l}
-              {c > 0 && k === 'verify' ? ` (${c})` : ''}
+              {c > 0 && k !== 'all' ? ` (${c})` : ''}
             </button>
           ))}
         </div>
       )}
-      <section className="panel">
-        <div className="toolbar">
-          <SearchBox
+      <CollapsiblePanel
+        id={panelId}
+        title={ctx.owner ? 'Purchase history' : 'Order list'}
+        icon={ShoppingCart}
+        defaultCollapsed={Boolean(ctx.owner)}
+        summaryBadge={[list.length, awaitingCount > 0 && { text: `${awaitingCount} to verify`, tone: 'alert' }, (status !== 'All statuses' || search || tab !== 'all') && { text: 'Filtered', tone: 'alert' }]}
+      >
+        <FilterBar
+          id={panelId + '-filters'}
+          active={[status !== 'All statuses', sort !== 'Newest first'].filter(Boolean).length}
+          clear={() => {
+            T('All statuses')
+            G('Newest first')
+            P(0)
+          }}
+          search={<SearchBox
             value={search}
             set={(v) => {
               S(v)
               P(0)
             }}
             placeholder="Search orders, buyers, or products…"
-          />
+          />}
+        >
           <select
             aria-label="Filter status"
             value={status}
@@ -228,7 +245,7 @@ export function Orders(ctx: Ctx & { view: string; owner?: string }) {
             <option>Oldest first</option>
             <option>Highest amount</option>
           </select>
-        </div>
+        </FilterBar>
         <div className="tablewrap">
           <table>
             <thead>
@@ -320,18 +337,15 @@ export function Orders(ctx: Ctx & { view: string; owner?: string }) {
             <ChevronRight size={15} />
           </Button>
         </div>
-      </section>
+      </CollapsiblePanel>
       {isReseller && !ctx.owner && (d.defectiveReports || []).length > 0 && (
-        <section className="panel" style={{ marginTop: 18 }}>
-          <div className="panelheader">
-            <div>
-              <h2>
-                <AlertTriangle /> Reported defective items
-              </h2>
-              <p>Track admin stock replacements and supplier refunds for your reported items</p>
-            </div>
-            <span className="countpill">{(d.defectiveReports || []).length}</span>
-          </div>
+        <CollapsiblePanel
+          id="my-defective"
+          title="Reported defective items"
+          icon={AlertTriangle}
+          defaultCollapsed
+          summaryBadge={[(d.defectiveReports || []).length, waitingDefects > 0 && { text: `${waitingDefects} pending`, tone: 'alert' }]}
+        >
           <div className="tablewrap">
             <table>
               <thead>
@@ -391,7 +405,7 @@ export function Orders(ctx: Ctx & { view: string; owner?: string }) {
               </tbody>
             </table>
           </div>
-        </section>
+        </CollapsiblePanel>
       )}
       {defectTarget && (
         <Dialog
@@ -504,8 +518,9 @@ export function PriceBreakdown({ subtotal, discount, total, cost, profit }: { su
   )
 }
 
-export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
+export function CustomerPOFlow(ctx: Ctx & { selected?: string; draft?: SaleDraft }) {
   const { d, act, go, toast } = ctx
+  const draft = ctx.draft?.form
   const isAdmin = d.user.role === 'ADMIN'
   const available = d.stock.filter((s) => s.state === 'Available')
   const instrMap = useMemo(() => new Map<string, string>((d.instructions || []).map((r) => [r.product_id, r.instructions || ''])), [d.instructions])
@@ -550,10 +565,11 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
   // Admin can also sell straight to a reseller. Tester accounts only ever see test stock.
   // "to:<reseller id>" opens the popup ready to deliver to that reseller.
   const directTo = isAdmin && ctx.selected?.startsWith('to:') ? ctx.selected.slice(3) : ''
-  const [toReseller, setToReseller] = useState(Boolean(directTo))
-  const [resellerId, setResellerId] = useState(directTo)
-  const [paid, setPaid] = useState(false)
-  const [directMethod, setDirectMethod] = useState('Cash')
+  const [toReseller, setToReseller] = useState<boolean>(draft?.toReseller ?? Boolean(directTo))
+  const [resellerId, setResellerId] = useState<string>(draft?.resellerId ?? directTo)
+  const [paid, setPaid] = useState<boolean>(draft?.paid ?? false)
+  const [directMethod, setDirectMethod] = useState<string>(draft?.directMethod ?? 'Cash')
+  const [customerName, setCustomerName] = useState<string>(draft?.customerName ?? '')
   const resellers = isAdmin ? (d.resellers || []).filter((r) => !r.suspended && r.approval === 'approved') : []
   const buyer = toReseller ? resellers.find((r) => r.id === resellerId) : undefined
   const saleProducts = useMemo(
@@ -576,13 +592,13 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
 
   const qrChannels = (d.qrChannels || []).filter((c) => c.enabled)
 
-  const [id, setId] = useState(directTo ? '' : ctx.selected || '')
+  const [id, setId] = useState<string>(draft?.id ?? (directTo ? '' : ctx.selected || ''))
   const p = saleProducts.find((r) => r.id === id) || saleProducts[0]
   const units = isAdmin ? [] : available.filter((s) => s.product_id === p?.id)
   const max = isAdmin ? Number(p?.count || 0) : units.length
 
-  const [qty, setQty] = useState(1)
-  const [priceTyped, setPriceTyped] = useState(false)
+  const [qty, setQty] = useState<number>(draft?.qty ?? 1)
+  const [priceTyped, setPriceTyped] = useState<boolean>(draft?.priceTyped ?? false)
   const presetFor = (product?: Row, reseller?: Row) => (d.pricing || []).find((r) => r.owner_id === reseller?.id && r.product_id === product?.id)
   // Resellers pay their own preset price, or the item's standard price. Customers pay your saved default.
   const sellCentsFor = (product: Row, reseller?: Row, direct = toReseller) =>
@@ -595,22 +611,21 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
   const [draftMax, setDraftMax] = useState('')
   const [savingDefaults, setSavingDefaults] = useState(false)
   const initialSellCents = p ? sellCentsFor(p) : 0
-  const [price, setPrice] = useState(() => (p ? String((initialSellCents / 100).toFixed(2)) : ''))
-  const [discount, setDiscount] = useState('0')
-  const [selectedChannelId, setSelectedChannelId] = useState<string>(() => qrChannels[0]?.id || 'cash')
-  const [instructions, setInstructions] = useState(() => (p ? instrMap.get(p.id) || '' : ''))
-  const [customMsg, setCustomMsg] = useState('')
+  const [price, setPrice] = useState<string>(() => draft?.price ?? (p ? String((initialSellCents / 100).toFixed(2)) : ''))
+  const [discount, setDiscount] = useState<string>(draft?.discount ?? '0')
+  const [selectedChannelId, setSelectedChannelId] = useState<string>(() => draft?.selectedChannelId ?? (qrChannels[0]?.id || 'cash'))
+  const [instructions, setInstructions] = useState<string>(() => draft?.instructions ?? (p ? instrMap.get(p.id) || '' : ''))
+  const [customMsg, setCustomMsg] = useState<string>(draft?.customMsg ?? '')
   const [presetLabel, setPresetLabel] = useState('')
   const [savingPreset, setSavingPreset] = useState(false)
-  const [vouchUrl, setVouchUrl] = useState(d.user.vouch_url || '')
+  const [vouchUrl, setVouchUrl] = useState<string>(draft?.vouchUrl ?? (d.user.vouch_url || ''))
   const messagePresets = d.messagePresets || []
   const [qrUrl, setQrUrl] = useState('')
   const [qrDialog, setQrDialog] = useState('')
-  const [request, setRequest] = useState(() => crypto.randomUUID())
+  const [request, setRequest] = useState<string>(() => ctx.draft?.request ?? crypto.randomUUID())
 
-  const [showRecent, setShowRecent] = useState(false)
-  const [poModalOpen, setPoModalOpen] = useState(() => Boolean(ctx.selected))
-  const [showExtras, setShowExtras] = useState(false)
+  const [poModalOpen, setPoModalOpen] = useState(() => Boolean(ctx.selected || draft))
+  const [showExtras, setShowExtras] = useState<boolean>(draft?.showExtras ?? false)
   const [galleryTarget, setGalleryTarget] = useState<{ id: string; name: string } | null>(null)
 
   function loadDefaults(product?: Row) {
@@ -622,7 +637,11 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
     setQty(Number(limitMap.get(product.id)?.min_qty || 1))
   }
   // Only when the item changes. The background refresh rebuilds the maps every few seconds and must not undo typed values.
+  // A reopened draft keeps its own values until the item is changed.
+  const loadedFor = useRef<string | undefined>(draft?.id)
   useEffect(() => {
+    if (loadedFor.current === p?.id) return
+    loadedFor.current = p?.id
     loadDefaults(p)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p?.id])
@@ -660,7 +679,20 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
   const totalCost = isAdmin ? Number(p?.unitCost || 0) * qty : units.slice(0, qty).reduce((sum, item) => sum + Number(item.price || 0), 0)
   const profit = netTotal - totalCost
 
+  function minimizeSale() {
+    if (!p) return setPoModalOpen(false)
+    ctx.keepDraft({
+      request,
+      label: `${qty || 0} × ${p.name}`,
+      total: netTotal,
+      form: { id: p.id, qty, price, priceTyped, discount, toReseller, resellerId, paid, directMethod, customerName, selectedChannelId, instructions, customMsg, vouchUrl, showExtras },
+    })
+    setRequest(crypto.randomUUID())
+    setPoModalOpen(false)
+  }
+
   const recentCustomerPOs = d.orders.filter((o) => o.kind === 'Customer').slice(0, 8)
+  const unpaidPOs = recentCustomerPOs.filter((o) => ['Pending', 'Waiting for Payment'].includes(o.status)).length
   const openResellerPO = (productId?: string) => {
     const next = products.find((r) => r.id === (productId || id)) || products[0]
     if (next) setId(next.id)
@@ -670,6 +702,7 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
     setResellerId('')
     setPaid(false)
     setDirectMethod('Cash')
+    setCustomerName('')
     setDiscount('0')
     setCustomMsg('')
     setPresetLabel('')
@@ -730,20 +763,7 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
           </Button>
         </SectionTitle>
 
-        <section className="panel" style={{ marginBottom: 17 }}>
-          <div className="panelheader">
-            <div>
-              <h2>
-                <ShoppingCart /> Items ready to sell
-              </h2>
-              <p>
-                {isAdmin
-                  ? 'Click Create PO for a focused blurred-background customer checkout'
-                  : 'Click Create PO for a focused blurred-background checkout, or open Gallery to copy reference images during negotiation'}
-              </p>
-            </div>
-            <span className="countpill">{products.length}</span>
-          </div>
+        <CollapsiblePanel id="po-items" title="Items ready to sell" icon={ShoppingCart} summaryBadge={products.length}>
           {products.length > 0 ? (
             <div className="cataloggrid">
               {products.map((item) => {
@@ -792,15 +812,15 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
           ) : (
             <Empty>{isAdmin ? 'No available stock in inventory yet. Add stock first.' : 'No available stock in your inventory yet. Buy stock from Admin first.'}</Empty>
           )}
-        </section>
+        </CollapsiblePanel>
 
-        <div>
-          <Button aria-expanded={showRecent} onClick={() => setShowRecent((v) => !v)}>
-            <FileText size={15} /> Recent customer POs ({recentCustomerPOs.length})
-            <ChevronDown size={15} style={{ transform: showRecent ? 'rotate(180deg)' : undefined }} />
-          </Button>
-        </div>
-        {showRecent && <section className="panel">
+        <CollapsiblePanel
+          id="po-recent"
+          title="Recent customer POs"
+          icon={FileText}
+          defaultCollapsed
+          summaryBadge={[recentCustomerPOs.length, unpaidPOs > 0 && { text: `${unpaidPOs} unpaid`, tone: 'alert' }]}
+        >
           <div className="tablewrap">
             <table>
               <thead>
@@ -849,12 +869,13 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
             </table>
             {!recentCustomerPOs.length && <Empty>No customer orders yet. Click New Purchase Order above to start.</Empty>}
           </div>
-        </section>}
+        </CollapsiblePanel>
 
         {poModalOpen && (
           <Dialog
             title={isAdmin ? 'New purchase order' : 'New customer purchase order'}
             close={() => setPoModalOpen(false)}
+            minimize={minimizeSale}
           >
             {isAdmin && (
               <div className="sellto" role="group" aria-label="Sell to">
@@ -931,7 +952,7 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                   </Field>
                 ) : (
                   <Field label="Customer name" wide>
-                    <input name="buyer" required maxLength={120} placeholder="Buyer name or handle" />
+                    <input name="buyer" required maxLength={120} placeholder="Buyer name or handle" value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
                   </Field>
                 )}
 

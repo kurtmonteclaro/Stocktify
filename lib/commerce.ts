@@ -144,19 +144,29 @@ export const testToolsEnabled=()=>process.env.NODE_ENV!=='production'||process.e
 /** Reverses a delivered stock order: units return to Admin as Available and any recorded revenue is removed. */
 export async function undoOrder(q:Query,id:string){
  check(testToolsEnabled(),'Undo is only available while testing.',403)
+ await returnDelivered(q,id,'Order undone by Admin · stock returned')
+}
+/** Admin takes back stock they sent in a conversation, while the reseller still has all of it. */
+export async function cancelSentStock(q:Query,input:unknown){
+ const {id}=z.object({id:z.string().regex(/^SP-\d{8}-\d+$/)}).strict().parse(input)
+ check(await one(q,"select 1 from chat_messages m join profiles p on p.id=m.sender_id where m.order_id=$1 and p.role='ADMIN' limit 1",[id]),'Only stock sent through messages can be cancelled here.',409)
+ await returnDelivered(q,id,'Order cancelled by Admin · stock returned')
+ return {id}
+}
+async function returnDelivered(q:Query,id:string,notice:string){
  const o=await one(q,'select * from purchase_orders where id=$1 for update',[id])
  check(o,'Order unavailable.',404);check(o.method!=='QR Ph','Automatic payments must be refunded through the payment provider.',409)
- check(o.status==='Completed','Only delivered orders can be undone.',409)
+ check(o.status==='Completed','Only delivered orders can be cancelled. This one may already be cancelled.',409)
  const line=await one(q,'select qty from purchase_order_items where order_id=$1',[id])
  const units=await rows(q,'select item_id,state,customer_order from reseller_inventory where order_id=$1 for update',[id])
- check(!(await one(q,'select 1 from defective_reports where purchase_order_id=$1 limit 1',[id])),'This order has a defective report, so it cannot be undone.',409)
- check(units.length===line.qty&&units.every(u=>u.state==='Available'&&!u.customer_order),'The reseller has already sold or reserved some of this stock, so it cannot be undone.',409)
+ check(!(await one(q,'select 1 from defective_reports where purchase_order_id=$1 limit 1',[id])),'This order has a defective report, so it cannot be cancelled.',409)
+ check(units.length===line.qty&&units.every(u=>u.state==='Available'&&!u.customer_order),'The reseller has already sold or reserved some of this stock, so it cannot be cancelled.',409)
  await q.query('delete from reseller_inventory where order_id=$1',[id])
  await q.query("update inventory_items set state='Available' where id=any($1::uuid[])",[units.map(u=>u.item_id)])
  await q.query('delete from transactions where purchase_id=$1',[id])
  await q.query("update purchase_orders set status='Cancelled' where id=$1",[id])
  await q.query("update payments set status='Cancelled',paid_at=null where order_id=$1",[id])
- await notify(q,o.owner_id,'Order undone by Admin · stock returned',id)
+ await notify(q,o.owner_id,notice,id)
 }
 export async function deliver(q:Query,order:any,providerId:string|null,paid=true){
  if(order.status==='Completed'||order.status==='Refunded')return

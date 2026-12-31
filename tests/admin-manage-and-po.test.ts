@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {AppError,embedded,one,rows} from '../lib/db'
 import {customerOrder,customerStatus,deliver,releaseCustomerOrder,reserve,saveProduct,updateProductPrice} from '../lib/commerce'
+process.env.PAYMONGO_MODE = 'live'
 
 test('updateProductPrice enforces locked cost (403) and applies new sell price only to unsold stock', async () => {
   const db = await embedded()

@@ -692,6 +692,7 @@ test('Tester accounts use only test stock and never touch real Admin supply', as
 
   await assert.rejects(buy(tester, real.id), /Product unavailable/)
   await assert.rejects(buy(regular, copy.id), /Product unavailable/)
+  process.env.PAYMONGO_MODE = 'live'
   await assert.rejects(buy(tester, copy.id, 'QR Ph'), /automatic payments/)
   await assert.rejects(db.tx((q) => replaceDefective(q, admin, { id: report.id })), /cannot receive real stock/)
   assert.equal(await available(real.id), 2)

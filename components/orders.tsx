@@ -1380,6 +1380,11 @@ export function OrderDetail(ctx: Ctx & { o: Row; close: () => void }) {
           ))}
         </div>
       )}
+      {extra.recipient?.test_url && pending && (
+        <a className="btn primary" href={extra.recipient.test_url} target="_blank" rel="noreferrer">
+          Open the test payment page
+        </a>
+      )}
       {extra.qr && pending && (
         <div className="qrbox">
           <small>{purchase ? `Admin ${o.method} QR` : isShop ? `${o.seller_name} payment QR` : 'Your customer payment QR'}</small>

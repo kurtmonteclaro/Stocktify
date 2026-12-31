@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto'
 import {detectStockCodeMode,parseCredentialCodes,parseStockCodes} from '../lib/restock'
 import {embedded,rows} from '../lib/db'
 import {reserve,saveProduct} from '../lib/commerce'
+process.env.PAYMONGO_MODE = 'live'
 
 test('parseCredentialCodes strips prefixes/numbering and formats strictly as USER : PASS', () => {
   const input = [

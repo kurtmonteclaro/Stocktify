@@ -5,6 +5,7 @@ import {AppError,embedded,one,rows} from '../lib/db'
 import {assertRole,roleHome,validatePublicSignupRole} from '../lib/rbac'
 import {createSessionToken,hashPassword,isConfiguredAdminEmail,verifyAdminCredentials,verifyPasswordHash,verifySessionToken} from '../lib/session'
 import {deliver,reserve,saveProduct,shopOrder,shopOrderCancel,shopOrderPay} from '../lib/commerce'
+process.env.PAYMONGO_MODE = 'live'
 
 test('public signup role whitelist rejects ADMIN (403) and invalid roles (400)', () => {
   assert.equal(validatePublicSignupRole('RESELLER'), 'RESELLER')

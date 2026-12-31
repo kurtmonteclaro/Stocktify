@@ -30,10 +30,10 @@ function paymentMethods(d: Ctx['d']): string[] {
     if (channel) return Boolean(channel.qr_path)
     return d.merchant.enabled && ((m === 'GCash' && d.merchant.gcash_qr) || (m === 'Metrobank' && d.merchant.bank_qr))
   })
-  return d.paymongoEnabled && !d.user.is_tester ? [...manual, 'QR Ph'] : manual
+  return d.autoPay ? [...manual, 'QR Ph'] : manual
 }
 
-export function BuyStockDialog({ d, act, toast, selected, close }: Ctx & { selected?: string; close: () => void }) {
+export function BuyStockDialog({ d, act, toast, refresh, selected, close }: Ctx & { selected?: string; close: () => void }) {
   const canBuy = (p: Row) => p.available > 0 && p.available >= Number(p.min_units || 1)
   const products = d.products.filter(canBuy)
   const games = useMemo(() => {
@@ -73,6 +73,8 @@ export function BuyStockDialog({ d, act, toast, selected, close }: Ctx & { selec
               key={order.id}
               order={order}
               paused={paused}
+              autoPay={d.autoPay}
+              refresh={refresh}
               act={act}
               back={async () => {
                 await act('cancel', { id: order.id })
@@ -204,7 +206,7 @@ export function BuyStockDialog({ d, act, toast, selected, close }: Ctx & { selec
   )
 }
 
-function PayStep({ order, paused, act, back }: { order: Row; paused: boolean; act: Ctx['act']; back: () => Promise<void> }) {
+function PayStep({ order, paused, act, back, autoPay, refresh }: { order: Row; paused: boolean; act: Ctx['act']; back: () => Promise<void>; autoPay: Ctx['d']['autoPay']; refresh: Ctx['refresh'] }) {
   const [payment, setPayment] = useState<Row | null>(null)
   const [error, setError] = useState('')
   const auto = order.method === 'QR Ph'
@@ -229,6 +231,19 @@ function PayStep({ order, paused, act, back }: { order: Row; paused: boolean; ac
     }
   }, [order.id])
 
+  // Ask every few seconds, so the codes appear soon after paying even if PayMongo's message is late.
+  useEffect(() => {
+    if (!auto) return
+    const timer = setInterval(async () => {
+      if (document.hidden) return
+      try {
+        const r = await fetch('/api/orders/' + encodeURIComponent(order.id) + '/status', { cache: 'no-store' })
+        if (r.ok && (await r.json()).status !== order.status) await refresh()
+      } catch {}
+    }, 5000)
+    return () => clearInterval(timer)
+  }, [auto, order.id, order.status, refresh])
+
   const to = payment?.recipient
   const account = to ? [to.account_name, to.account_number].filter(Boolean).join(' · ') : ''
   const until = new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', timeStyle: 'short' }).format(new Date(order.expires_at))
@@ -248,6 +263,10 @@ function PayStep({ order, paused, act, back }: { order: Row; paused: boolean; ac
               <Download size={13} /> Download QR
             </a>
           </>
+        ) : to?.test_url ? (
+          <a className="btn primary" href={to.test_url} target="_blank" rel="noreferrer">
+            Open the test payment page
+          </a>
         ) : (
           <p role={error ? 'alert' : 'status'}>{error || (payment ? 'The QR image is missing. Please message the admin in chat.' : 'Loading QR code…')}</p>
         )}
@@ -258,7 +277,13 @@ function PayStep({ order, paused, act, back }: { order: Row; paused: boolean; ac
       {order.test && (
         <p className="notice buywarning">
           <AlertTriangle size={15} />
-          <span>This is a test order. Do not send real money. Just press I&apos;ve paid.</span>
+          <span>
+            {!auto
+              ? 'This is a test order. Do not send real money. Just press I\'ve paid.'
+              : autoPay === 'trial'
+                ? 'This is a trial. Paying this code sends real money, and you get fake codes.'
+                : 'This is a test order. No real money moves. Choose what happens on the test page, then come back here.'}
+          </span>
         </p>
       )}
       {paused && !auto && (

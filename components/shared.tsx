@@ -4,7 +4,7 @@ import type {ReactNode} from 'react'
 import {BrandFull,BrandLogo} from './brand'
 export {BrandFull,BrandLogo}
 export type Row=Record<string,any>
-export type Data={user:Row,testTools?:boolean,testProducts?:Row[],paymongoEnabled?:boolean,products:Row[],shopListings?:Row[],orders:Row[],resellers:Row[],stock:Row[],notifications:Row[],settings:Row,merchant:Row,sheet:Row|null,pricing:Row[],qrChannels?:Row[],merchantQrChannels?:Row[],instructions?:Row[],defectiveReports?:Row[],gallery?:Row[],chatGroups?:Row[],chatPeers?:Row[],chatMessages?:Row[],messagePresets?:Row[],merchantName:string}
+export type Data={user:Row,testTools?:boolean,testProducts?:Row[],autoPay?:''|'test'|'trial'|'live',products:Row[],shopListings?:Row[],orders:Row[],resellers:Row[],stock:Row[],notifications:Row[],settings:Row,merchant:Row,sheet:Row|null,pricing:Row[],qrChannels?:Row[],merchantQrChannels?:Row[],instructions?:Row[],defectiveReports?:Row[],gallery?:Row[],chatGroups?:Row[],chatPeers?:Row[],chatMessages?:Row[],messagePresets?:Row[],merchantName:string}
 export type Ctx={d:Data,go:(v:string)=>void,refresh:()=>Promise<void>,act:(op:string,input?:unknown,msg?:string)=>Promise<any>,toast:(m:string)=>void,openOrder:(id:string)=>void,openSale:(id:string)=>void,openChat:(resellerId:string)=>void,reviewReseller:(id:string)=>void,keepDraft:(draft:SaleDraft)=>void}
 /** A purchase order that was minimized before it was created. Nothing is saved or reserved yet. */
 export type SaleDraft={request:string,label:string,total:number,form:Row}

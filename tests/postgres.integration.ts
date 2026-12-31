@@ -5,6 +5,7 @@ import {readFile} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
 import {Pool} from 'pg'
 import {reserve,saveProduct} from '../lib/commerce'
+process.env.PAYMONGO_MODE = 'live'
 test('PostgreSQL migrations, signup, tenant policies and simultaneous reservations',async()=>{
  const url=process.env.STOCKPULSE_TEST_DATABASE_URL
  assert.ok(url,'Provide an empty disposable database via STOCKPULSE_TEST_DATABASE_URL')

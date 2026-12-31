@@ -1,5 +1,6 @@
 import {database,rows,one} from './db'
 import {checkApproved,expire,testToolsEnabled} from './commerce'
+import {autoPayFor} from './paymongo'
 
 /** Pages refresh every 8 to 12 seconds while on screen, so this long without one means the reseller has left. */
 const ONLINE="interval '40 seconds'"
@@ -65,7 +66,7 @@ export async function snapshot(u:any){
     order by m.created_at desc limit 200
    ) sub order by created_at asc`,[u.id]),
   ])
-  return JSON.parse(JSON.stringify({user:u,paymongoEnabled:false,products:[],shopListings,orders,resellers:[],stock:[],notifications,settings:{},merchant:{},sheet:null,pricing:[],chatGroups,chatPeers,chatMessages,merchantName:'MK Gaming Supply'}))
+  return JSON.parse(JSON.stringify({user:u,products:[],shopListings,orders,resellers:[],stock:[],notifications,settings:{},merchant:{},sheet:null,pricing:[],chatGroups,chatPeers,chatMessages,merchantName:'MK Gaming Supply'}))
  }
 
  const [products,orders,customers,resellers,stock,notifications,settings,merchant,sheet,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatGroups,chatPeers,chatMessages,messagePresets,testProducts]=await Promise.all([
@@ -128,5 +129,5 @@ export async function snapshot(u:any){
   rows(db,'select id,label,body,created_at from reseller_message_presets where owner_id=$1 order by created_at desc',[u.id]),
   admin?rows(db,"select p.id,p.name,p.price,p.cost,g.name game,c.name category,s.name subtype,count(i.id) filter(where i.state='Available')::int available from products p join games g on g.id=p.game_id join categories c on c.id=p.category_id join subtypes s on s.id=p.subtype_id left join inventory_items i on i.product_id=p.id where p.test_only group by p.id,g.name,c.name,s.name order by p.name"):[]
  ])
- return JSON.parse(JSON.stringify({user:u,testTools:admin&&testToolsEnabled(),testProducts,paymongoEnabled:Boolean(process.env.PAYMONGO_SECRET_KEY),products,shopListings:[],orders:[...orders,...customers].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)),resellers,stock,notifications,settings:settings||{},merchant:merchant||{},sheet:sheet||null,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatGroups,chatPeers,chatMessages,messagePresets,merchantName:'MK Gaming Supply'}))
+ return JSON.parse(JSON.stringify({user:u,testTools:admin&&testToolsEnabled(),testProducts,autoPay:admin?'':autoPayFor(u),products,shopListings:[],orders:[...orders,...customers].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)),resellers,stock,notifications,settings:settings||{},merchant:merchant||{},sheet:sheet||null,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatGroups,chatPeers,chatMessages,messagePresets,merchantName:'MK Gaming Supply'}))
 }

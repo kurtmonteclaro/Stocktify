@@ -51,6 +51,11 @@ export async function sendStockInChat(q:Query,admin:string,input:unknown){
  await sendChatMessage(q,admin,{roomType:'dm',recipientId:o.owner_id,body:`Sent you ${o.qty} × ${o.product_name}`,orderId:id})
  return {id}
 }
+/**
+ * test: PayMongo test keys, tester accounts only. trial: real money, still tester accounts only.
+ * live: real resellers. Anything else counts as test, so a typo can never open it to everyone.
+ */
+export const paymentMode=()=>process.env.PAYMONGO_MODE==='live'?'live':process.env.PAYMONGO_MODE==='trial'?'trial':'test'
 export async function reserve(q:Query,owner:string,input:unknown){
  const d=buySchema.parse(input);const buyer=await active(q,owner,'RESELLER')
  const prior=await one(q,'select * from purchase_orders where request_id=$1 and owner_id=$2',[d.request,owner])
@@ -74,7 +79,7 @@ export async function reserve(q:Query,owner:string,input:unknown){
  }
  const p=await one(q,`select p.name,p.min_units,p.max_units,p.test_only,coalesce(r.price,p.price) price from products p left join reseller_pricing r on r.product_id=p.id and r.owner_id=$2 where p.id=$1 and not p.archived for share of p`,[d.product,owner])
  check(p&&p.test_only===buyer.is_tester,'Product unavailable.')
- check(!buyer.is_tester||d.method!=='QR Ph','Tester accounts cannot use automatic payments.')
+ if(d.method==='QR Ph')check(buyer.is_tester===(paymentMode()!=='live'),buyer.is_tester?'Tester accounts cannot use automatic payments.':'Automatic payments are still being tested. Please choose another payment method.',403)
  check(d.qty>=Number(p.min_units||1),`Minimum purchasable quantity for ${p.name} is ${p.min_units}.`,400)
  check(d.qty<=Number(p.max_units||5000),`Maximum purchasable quantity for ${p.name} is ${p.max_units}.`,400)
  const stock=await rows(q,"select id,cost from inventory_items where product_id=$1 and state='Available' order by created_at,id limit $2 for update skip locked",[d.product,d.qty])
@@ -105,8 +110,9 @@ export async function release(q:Query,order:any,status:'Expired'|'Failed'|'Cance
  await notify(q,order.owner_id,status==='Failed'?'Payment rejected':'Order '+status.toLowerCase(),order.id)
  if(status==='Failed')await notify(q,null,'Failed payment',order.id)
 }
+/** Automatic orders get 10 extra minutes, so sweepPayments can first ask PayMongo whether they were paid. */
 export async function expire(q:Query){
- const due=await rows(q,"select * from purchase_orders where status in ('Pending','Awaiting Payment') and expires_at<=now() order by expires_at limit 250 for update skip locked")
+ const due=await rows(q,"select * from purchase_orders where status in ('Pending','Awaiting Payment') and expires_at<=now()-case when method='QR Ph' then interval '10 minutes' else interval '0' end order by expires_at limit 250 for update skip locked")
  for(const o of due)await release(q,o,'Expired')
  return due.length
 }
@@ -168,9 +174,10 @@ async function returnDelivered(q:Query,id:string,notice:string){
  await q.query("update payments set status='Cancelled',paid_at=null where order_id=$1",[id])
  await notify(q,o.owner_id,notice,id)
 }
+/** An automatic payment (providerId) still delivers just after the hold ends, as long as its stock was never let go. */
 export async function deliver(q:Query,order:any,providerId:string|null,paid=true){
  if(order.status==='Completed'||order.status==='Refunded')return
- if(!['Pending','Awaiting Payment','Pending Verification'].includes(order.status)||(order.status!=='Pending Verification'&&new Date(order.expires_at).getTime()<=Date.now())){
+ if(!['Pending','Awaiting Payment','Pending Verification'].includes(order.status)||(order.status!=='Pending Verification'&&!providerId&&new Date(order.expires_at).getTime()<=Date.now())){
  await release(q,order,'Expired')
  await q.query("update purchase_orders set status='Payment Review' where id=$1",[order.id])
  await q.query("update payments set status='Paid',provider_id=$2,paid_at=now() where order_id=$1",[order.id,providerId])

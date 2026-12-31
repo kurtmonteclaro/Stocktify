@@ -509,6 +509,7 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
   const isAdmin = d.user.role === 'ADMIN'
   const available = d.stock.filter((s) => s.state === 'Available')
   const instrMap = useMemo(() => new Map<string, string>((d.instructions || []).map((r) => [r.product_id, r.instructions || ''])), [d.instructions])
+  const limitMap = useMemo(() => new Map<string, Row>((d.instructions || []).map((r) => [r.product_id, r])), [d.instructions])
   const sellPriceMap = useMemo(() => new Map<string, number>((d.instructions || []).filter((r) => r.sell_price != null).map((r) => [r.product_id, Number(r.sell_price)])), [d.instructions])
 
   // Shared product source: Admin sells directly from unsold inventory_items; Reseller sells from reseller_inventory
@@ -546,25 +547,53 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
     return Array.from(map.values())
   }, [isAdmin, d.products, available])
 
+  // Admin can also sell straight to a reseller. Tester accounts only ever see test stock.
+  const [toReseller, setToReseller] = useState(false)
+  const [resellerId, setResellerId] = useState('')
+  const [paid, setPaid] = useState(false)
+  const [directMethod, setDirectMethod] = useState('Cash')
+  const resellers = isAdmin ? (d.resellers || []).filter((r) => !r.suspended) : []
+  const buyer = toReseller ? resellers.find((r) => r.id === resellerId) : undefined
+  const saleProducts = useMemo(
+    () =>
+      buyer?.is_tester
+        ? (d.testProducts || []).filter((t: Row) => t.available > 0).map((t: Row) => ({ ...t, price: Number(t.price), unitCost: Number(t.cost || 0), count: Number(t.available) }) as Row)
+        : (products as Row[]),
+    [buyer?.is_tester, d.testProducts, products],
+  )
+
   const groupedByHierarchy = useMemo(() => {
     const map = new Map<string, Row[]>()
-    for (const prod of products) {
+    for (const prod of saleProducts) {
       const key = `${prod.game} → ${prod.category} → ${prod.subtype}`
       if (!map.has(key)) map.set(key, [])
       map.get(key)!.push(prod)
     }
     return Array.from(map.entries())
-  }, [products])
+  }, [saleProducts])
 
   const qrChannels = (d.qrChannels || []).filter((c) => c.enabled)
 
   const [id, setId] = useState(ctx.selected || '')
-  const p = products.find((r) => r.id === id) || products[0]
+  const p = saleProducts.find((r) => r.id === id) || saleProducts[0]
   const units = isAdmin ? [] : available.filter((s) => s.product_id === p?.id)
   const max = isAdmin ? Number(p?.count || 0) : units.length
 
   const [qty, setQty] = useState(1)
-  const initialSellCents = p ? (!isAdmin && sellPriceMap.has(p.id) ? sellPriceMap.get(p.id)! : Number(p.price)) : 0
+  const [priceTyped, setPriceTyped] = useState(false)
+  // A reseller's own special price comes first, then your saved default, then the item price.
+  const sellCentsFor = (product: Row, reseller?: Row) => {
+    const special = reseller && (d.pricing || []).find((r) => r.owner_id === reseller.id && r.product_id === product.id)
+    return Number(special ? special.price : (sellPriceMap.get(product.id) ?? product.price))
+  }
+  const minQty = Number(limitMap.get(p?.id)?.min_qty || 1)
+  const savedMax = Number(limitMap.get(p?.id)?.max_qty || 0)
+  const maxQty = savedMax ? Math.min(savedMax, max) : max
+  const [editDefaults, setEditDefaults] = useState(false)
+  const [draftMin, setDraftMin] = useState('1')
+  const [draftMax, setDraftMax] = useState('')
+  const [savingDefaults, setSavingDefaults] = useState(false)
+  const initialSellCents = p ? sellCentsFor(p) : 0
   const [price, setPrice] = useState(() => (p ? String((initialSellCents / 100).toFixed(2)) : ''))
   const [discount, setDiscount] = useState('0')
   const [selectedChannelId, setSelectedChannelId] = useState<string>(() => qrChannels[0]?.id || 'cash')
@@ -586,8 +615,10 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
   function loadDefaults(product?: Row) {
     if (!product) return
     setInstructions(instrMap.get(product.id) || '')
-    const defaultSell = !isAdmin && sellPriceMap.has(product.id) ? sellPriceMap.get(product.id)! : Number(product.price)
-    setPrice((defaultSell / 100).toFixed(2))
+    setPrice((sellCentsFor(product, buyer) / 100).toFixed(2))
+    setPriceTyped(false)
+    setEditDefaults(false)
+    setQty(Number(limitMap.get(product.id)?.min_qty || 1))
   }
   // Only when the item changes. The background refresh rebuilds the maps every few seconds and must not undo typed values.
   useEffect(() => {
@@ -633,13 +664,37 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
     const next = products.find((r) => r.id === (productId || id)) || products[0]
     if (next) setId(next.id)
     loadDefaults(next)
-    setQty(1)
+    if (next) setPrice((sellCentsFor(next) / 100).toFixed(2))
+    setToReseller(false)
+    setResellerId('')
+    setPaid(false)
+    setDirectMethod('Cash')
     setDiscount('0')
     setCustomMsg('')
     setPresetLabel('')
     setShowExtras(false)
     setRequest(crypto.randomUUID())
     setPoModalOpen(true)
+  }
+
+  function chooseBuyer(reseller?: Row) {
+    setResellerId(reseller?.id || '')
+    // Keep a price that was typed by hand.
+    if (p && !priceTyped) setPrice((sellCentsFor(p, reseller) / 100).toFixed(2))
+  }
+  async function saveDefaults() {
+    if (!p) return
+    setSavingDefaults(true)
+    try {
+      const min = Number(draftMin || 1)
+      await act('savePoDefaults', { product: p.id, sellPrice: unitCents, minQty: min, maxQty: draftMax ? Number(draftMax) : null }, 'Default price and quantity saved')
+      setQty((q) => Math.max(min, draftMax ? Math.min(q, Number(draftMax)) : q))
+      setEditDefaults(false)
+    } catch (e: any) {
+      toast(e.message || 'Could not save defaults')
+    } finally {
+      setSavingDefaults(false)
+    }
   }
 
   return (
@@ -677,7 +732,8 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
           {products.length > 0 ? (
             <div className="cataloggrid">
               {products.map((item) => {
-                const sellCents = !isAdmin && sellPriceMap.has(item.id) ? sellPriceMap.get(item.id)! : Number(item.price)
+                const sellCents = sellCentsFor(item)
+                const limits = limitMap.get(item.id)
                 const gCount = (d.gallery || []).filter((img) => img.product_id === item.id).length
                 return (
                   <div className="catalogcard" key={item.id}>
@@ -698,6 +754,12 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                       <span>Available</span>
                       <b className="amount">{item.count}</b>
                     </div>
+                    {limits && (limits.min_qty > 1 || limits.max_qty) && (
+                      <div className="kv">
+                        <span>Per order</span>
+                        <b className="amount">{limits.max_qty ? `${limits.min_qty || 1}–${limits.max_qty}` : `${limits.min_qty} or more`}</b>
+                      </div>
+                    )}
                     <div className="actions" style={{ marginTop: 'auto', paddingTop: 8 }}>
                       <Button size="sm" variant="default" onClick={() => openResellerPO(item.id)}>
                         <Plus size={13} /> Create PO
@@ -776,10 +838,20 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
 
         {poModalOpen && (
           <Dialog
-            title="New customer purchase order"
+            title={isAdmin ? 'New purchase order' : 'New customer purchase order'}
             close={() => setPoModalOpen(false)}
           >
-            <div className="stepper postepper" aria-label="Customer PO stages">
+            {isAdmin && (
+              <div className="sellto" role="group" aria-label="Sell to">
+                <button type="button" aria-pressed={!toReseller} className={'po-qr-pill ' + (toReseller ? '' : 'active')} onClick={() => { setToReseller(false); chooseBuyer() }}>
+                  <b>Customer</b>
+                </button>
+                <button type="button" aria-pressed={toReseller} className={'po-qr-pill ' + (toReseller ? 'active' : '')} onClick={() => { setToReseller(true); setDiscount('0') }}>
+                  <b>Reseller</b>
+                </button>
+              </div>
+            )}
+            {!toReseller && <div className="stepper postepper" aria-label="Customer PO stages">
               <span className="active">
                 <b>1</b> Order
               </span>
@@ -789,12 +861,23 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
               <span>
                 <b>3</b> Code
               </span>
-            </div>
+            </div>}
 
               <Form
-                label="Create Order"
+                label={toReseller ? 'Sell and add to their stock' : 'Create Order'}
                 run={async (f) => {
                   if (!p) throw Error('Select an available item from your inventory.')
+                  if (toReseller) {
+                    if (!buyer) throw Error('Choose a reseller.')
+                    await act(
+                      'sellToReseller',
+                      { request, reseller: buyer.id, product: p.id, qty, price: unitCents, method: directMethod, paid },
+                      `${qty} ${qty === 1 ? 'item' : 'items'} added to ${buyer.name}'s stock`,
+                    )
+                    setRequest(crypto.randomUUID())
+                    setPoModalOpen(false)
+                    return
+                  }
                   const result = await act(
                     'customer',
                     {
@@ -818,9 +901,24 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                   ctx.openSale(result.id)
                 }}
               >
-                <Field label="Customer name" wide>
-                  <input name="buyer" required maxLength={120} placeholder="Buyer name or handle" />
-                </Field>
+                {toReseller ? (
+                  <Field label="Reseller" wide>
+                    <select required value={resellerId} onChange={(e) => chooseBuyer(resellers.find((r) => r.id === e.target.value))}>
+                      <option value="">Choose a reseller</option>
+                      {resellers.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name}
+                          {r.store_name && r.store_name !== r.name ? ` · ${r.store_name}` : ''}
+                          {r.is_tester ? ' (tester · test stock only)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                ) : (
+                  <Field label="Customer name" wide>
+                    <input name="buyer" required maxLength={120} placeholder="Buyer name or handle" />
+                  </Field>
+                )}
 
                 <Field label="Item" wide>
                   <div style={{ display: 'flex', gap: 8 }}>
@@ -828,12 +926,9 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                       required
                       style={{ flex: 1 }}
                       value={p?.id || ''}
-                      onChange={(e) => {
-                        setId(e.target.value)
-                        setQty(1)
-                      }}
+                      onChange={(e) => setId(e.target.value)}
                     >
-                      {!products.length && <option value="">No available stock</option>}
+                      {!saleProducts.length && <option value="">{buyer?.is_tester ? 'No test stock yet. Add it in Resellers → Manage' : 'No available stock'}</option>}
                       {groupedByHierarchy.map(([groupLabel, items]) => (
                         <optgroup key={groupLabel} label={groupLabel}>
                           {items.map((item) => (
@@ -857,19 +952,70 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                   </div>
                 </Field>
 
-                <div className="poamounts wide">
+                <div className="poamounts wide" style={toReseller ? { gridTemplateColumns: '1fr 1fr' } : undefined}>
                 <Field label={`Qty (${max} avail)`}>
-                  <input type="number" min={1} max={max || 1} value={qty || ''} required onChange={(e) => setQty(Number(e.target.value))} />
+                  <input type="number" min={Math.min(minQty, maxQty || 1)} max={maxQty || 1} value={qty || ''} required onChange={(e) => setQty(Number(e.target.value))} />
                 </Field>
                 <Field label="Unit price (₱)">
-                  <input type="number" min="0" step=".01" required value={price} onChange={(e) => setPrice(e.target.value)} />
+                  <input type="number" min={toReseller ? '1' : '0'} step=".01" required value={price} onChange={(e) => { setPrice(e.target.value); setPriceTyped(true) }} />
                 </Field>
-                <Field label="Discount (₱)">
+                {!toReseller && <Field label="Discount (₱)">
                   <input type="number" min="0" step=".01" value={discount} onChange={(e) => setDiscount(e.target.value)} />
-                </Field>
+                </Field>}
                 </div>
 
-                <div className="field wide">
+                {p && <div className="podefaults wide">
+                  <div>
+                    <span>
+                      Default: {php(sellPriceMap.get(p.id) ?? Number(p.price), true)} · {savedMax ? `${minQty}–${savedMax}` : `${minQty} or more`} per order
+                    </span>
+                    <button
+                      type="button"
+                      className="locktoggle"
+                      aria-expanded={editDefaults}
+                      onClick={() => {
+                        setDraftMin(String(minQty))
+                        setDraftMax(savedMax ? String(savedMax) : '')
+                        setEditDefaults((v) => !v)
+                      }}
+                    >
+                      <Settings2 size={11} /> {editDefaults ? 'Close' : 'Set defaults'}
+                    </button>
+                  </div>
+                  {editDefaults && (
+                    <div className="poamounts">
+                      <Field label="Min qty">
+                        <input type="number" min={1} max={5000} value={draftMin} onChange={(e) => setDraftMin(e.target.value)} />
+                      </Field>
+                      <Field label="Max qty">
+                        <input type="number" min={1} max={5000} value={draftMax} placeholder="No limit" onChange={(e) => setDraftMax(e.target.value)} />
+                      </Field>
+                      <Button type="button" disabled={savingDefaults} onClick={saveDefaults}>
+                        Save as default
+                      </Button>
+                    </div>
+                  )}
+                </div>}
+
+                {toReseller && (
+                  <div className="poamounts wide" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                    <Field label="Payment">
+                      <select value={paid ? 'paid' : 'unpaid'} onChange={(e) => setPaid(e.target.value === 'paid')}>
+                        <option value="unpaid">Not paid yet</option>
+                        <option value="paid">Already paid</option>
+                      </select>
+                    </Field>
+                    <Field label="Method">
+                      <select value={directMethod} onChange={(e) => setDirectMethod(e.target.value)}>
+                        {['Cash', 'GCash', 'Maya', 'MariBank', 'Metrobank'].map((m) => (
+                          <option key={m}>{m}</option>
+                        ))}
+                      </select>
+                    </Field>
+                  </div>
+                )}
+
+                {!toReseller && <div className="field wide">
                   <span className="fieldlabel-row">
                     <span>{isAdmin ? `Payment method (${qrChannels.length} Admin QRs)` : `Payment method (${qrChannels.length}/10 saved QRs)`}</span>
                     <button type="button" className="locktoggle" onClick={() => { setPoModalOpen(false); go('Settings') }}>
@@ -897,9 +1043,9 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                       <b>Cash</b>
                     </button>
                   </div>
-                </div>
+                </div>}
 
-                {selectedChannel && qrUrl && (
+                {!toReseller && selectedChannel && qrUrl && (
                   <div className="qrbox wide" style={{ padding: 12 }}>
                     <small>
                       QR {selectedChannel.slot} · {selectedChannel.label}
@@ -913,7 +1059,12 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                   </div>
                 )}
 
-                {qty > max ? (
+                {minQty > max && max > 0 ? (
+                  <p className="notice buywarning wide" role="alert">
+                    <AlertTriangle size={15} />
+                    <span>Your minimum is {minQty} but only {max} available. Lower it in Set defaults to sell these.</span>
+                  </p>
+                ) : qty > max ? (
                   <p className="notice buywarning wide" role="alert">
                     <AlertTriangle size={15} />
                     <span>Only {max} available. Lower the quantity to see the total and profit.</span>
@@ -922,7 +1073,11 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                   <PriceBreakdown subtotal={subtotal} discount={discountCents} total={netTotal} cost={totalCost} profit={profit} />
                 )}
 
-                {messagePresets.length > 0 && (
+                {toReseller && !paid && (
+                  <small className="wide">It will show as DELIVERED - UNPAID until you confirm it in Verify payments.</small>
+                )}
+
+                {!toReseller && messagePresets.length > 0 && (
                   <div className="field wide">
                     <span>Message presets (1-click fill)</span>
                     <div className="actions" style={{ flexWrap: 'wrap', gap: 6 }}>
@@ -942,13 +1097,13 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                   </div>
                 )}
 
-                <div className="field wide">
+                {!toReseller && <div className="field wide">
                   <button type="button" className="textlink" onClick={() => setShowExtras((v) => !v)}>
                     {showExtras ? 'Hide optional note / instructions / vouch link' : '+ Optional: custom message, instructions, vouch link'}
                   </button>
-                </div>
+                </div>}
 
-                {showExtras && (
+                {!toReseller && showExtras && (
                   <>
                     <Field label="Instructions (auto-filled)" wide>
                       <textarea rows={2} value={instructions} onChange={(e) => setInstructions(e.target.value)} />

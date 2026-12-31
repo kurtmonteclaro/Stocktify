@@ -2542,20 +2542,20 @@ html.dark .stepper > span.done b {
   background: var(--surface);
 }
 
-.modal:has(> .postepper) {
+.modal:has(> :is(.postepper, .sellto)) {
   width: min(460px, calc(100% - 20px));
   padding: 16px 18px;
 }
 
-.modal:has(> .postepper) .modalhead {
+.modal:has(> :is(.postepper, .sellto)) .modalhead {
   margin-bottom: 10px;
 }
 
-.modal:has(> .postepper) .formgrid {
+.modal:has(> :is(.postepper, .sellto)) .formgrid {
   gap: 10px;
 }
 
-.modal:has(> .postepper) .po-qr-pill {
+.modal:has(> :is(.postepper, .sellto)) .po-qr-pill {
   flex-direction: row;
   align-items: baseline;
   gap: 6px;
@@ -2578,6 +2578,36 @@ html.dark .stepper > span.done b {
 
 .postepper > span {
   min-width: 0;
+}
+
+.sellto {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.sellto .po-qr-pill {
+  justify-content: center;
+}
+
+.podefaults {
+  display: grid;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.podefaults > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.podefaults > .poamounts {
+  display: grid;
+  align-items: end;
 }
 
 .poamounts {

@@ -80,7 +80,7 @@ export async function snapshot(u:any){
   admin?rows(db,'select * from reseller_pricing'):[],
   rows(db,'select * from payment_qr_channels where owner_id=$1 order by slot,created_at',[u.id]),
   admin?[]:rows(db,"select c.* from payment_qr_channels c join profiles p on p.id=c.owner_id where p.role='ADMIN' and c.enabled order by c.slot,c.created_at"),
-  rows(db,'select product_id,instructions,sell_price,updated_at from reseller_instructions where owner_id=$1',[u.id]),
+  rows(db,'select product_id,instructions,sell_price,min_qty,max_qty,updated_at from reseller_instructions where owner_id=$1',[u.id]),
   rows(db,`select d.*, d.refund_due::float8 refund_due, f.name reseller_name, coalesce(nullif(f.store_name,''),f.name) reseller_store,
    (select count(*)::int from inventory_items i where i.product_id=d.product_id and i.state='Available') admin_available
    from defective_reports d join profiles f on f.id=d.reseller_id ${admin?'':'where d.reseller_id=$1'} order by d.created_at desc`,admin?[]:[u.id]),
@@ -122,7 +122,7 @@ export async function snapshot(u:any){
    order by m.created_at desc limit 200
   ) sub order by created_at asc`,[u.id,admin]),
   rows(db,'select id,label,body,created_at from reseller_message_presets where owner_id=$1 order by created_at desc',[u.id]),
-  admin?rows(db,"select p.id,p.name,count(i.id) filter(where i.state='Available')::int available from products p left join inventory_items i on i.product_id=p.id where p.test_only group by p.id order by p.name"):[]
+  admin?rows(db,"select p.id,p.name,p.price,p.cost,g.name game,c.name category,s.name subtype,count(i.id) filter(where i.state='Available')::int available from products p join games g on g.id=p.game_id join categories c on c.id=p.category_id join subtypes s on s.id=p.subtype_id left join inventory_items i on i.product_id=p.id where p.test_only group by p.id,g.name,c.name,s.name order by p.name"):[]
  ])
  return JSON.parse(JSON.stringify({user:u,testTools:admin&&testToolsEnabled(),testProducts,paymongoEnabled:Boolean(process.env.PAYMONGO_SECRET_KEY),products,shopListings:[],orders:[...orders,...customers].sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)),resellers,stock,notifications,settings:settings||{},merchant:merchant||{},sheet:sheet||null,pricing,qrChannels,merchantQrChannels,instructions,defectiveReports,gallery,chatGroups,chatPeers,chatMessages,messagePresets,merchantName:process.env.PAYMONGO_MERCHANT_NAME||'StockPulse'}))
 }

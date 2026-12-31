@@ -193,10 +193,44 @@ export async function saveOrderNotes(q:Query,owner:string,input:unknown){
  check(row,'Transaction unavailable.',404)
  return row
 }
+/** A seller's own defaults for new purchase orders of one item. */
+export async function savePoDefaults(q:Query,owner:string,input:unknown){
+ const d=z.object({product:z.uuid(),sellPrice:money.min(100),minQty:qty,maxQty:qty.nullable()}).strict().parse(input)
+ await activeSeller(q,owner)
+ check(d.maxQty===null||d.minQty<=d.maxQty,'Minimum quantity cannot be more than the maximum.')
+ await q.query('insert into reseller_instructions(owner_id,product_id,sell_price,min_qty,max_qty,updated_at) values($1,$2,$3,$4,$5,now()) on conflict(owner_id,product_id) do update set sell_price=excluded.sell_price,min_qty=excluded.min_qty,max_qty=excluded.max_qty,updated_at=now()',[owner,d.product,d.sellPrice,d.minQty,d.maxQty])
+ return {}
+}
+async function checkPoLimits(q:Query,owner:string,product:string,amount:number){
+ const s=await one(q,'select min_qty,max_qty from reseller_instructions where owner_id=$1 and product_id=$2',[owner,product])
+ check(!s?.min_qty||amount>=s.min_qty,`Your saved minimum for this item is ${s?.min_qty}.`)
+ check(!s?.max_qty||amount<=s.max_qty,`Your saved maximum for this item is ${s?.max_qty}.`)
+}
+/** Admin sells straight to a reseller: the units land in that reseller's stock at once, paid or still unpaid. */
+export async function sellToReseller(q:Query,admin:string,input:unknown){
+ const d=z.object({request:z.uuid(),reseller:z.uuid(),product:z.uuid(),qty,price:money.min(100),method:z.enum(['Cash',...ADMIN_QR_METHODS]),paid:z.boolean()}).strict().parse(input)
+ await active(q,admin,'ADMIN')
+ const buyer=await active(q,d.reseller,'RESELLER')
+ const prior=await one(q,'select id from purchase_orders where request_id=$1 and owner_id=$2',[d.request,buyer.id]);if(prior)return {id:prior.id}
+ const p=await one(q,'select name,test_only from products where id=$1 and not archived for share',[d.product])
+ check(p&&p.test_only===buyer.is_tester,buyer.is_tester?'Tester accounts can only receive test stock.':'Product unavailable.')
+ await checkPoLimits(q,admin,d.product,d.qty)
+ const stock=await rows(q,"select id,cost from inventory_items where product_id=$1 and state='Available' order by created_at,id limit $2 for update skip locked",[d.product,d.qty])
+ check(stock.length===d.qty,'Insufficient available stock.',409)
+ const ids=stock.map(r=>r.id)
+ const order=await one(q,"insert into purchase_orders(owner_id,request_id,method,status,total) values($1,$2,$3,'Pending Verification',$4) returning *",[buyer.id,d.request,d.method,d.price*d.qty])
+ await q.query('insert into purchase_order_items values($1,$2,$3,$4,$5,$6)',[order.id,d.product,p.name,d.qty,d.price,stock.reduce((s,x)=>s+x.cost,0)])
+ await q.query("update inventory_items set state='Reserved' where id=any($1::uuid[])",[ids])
+ await q.query('insert into stock_reservations select unnest($1::uuid[]),$2',[ids,order.id])
+ await q.query("insert into payments(order_id,status) values($1,'Pending Verification')",[order.id])
+ await deliver(q,order,null,d.paid)
+ return {id:order.id}
+}
 export async function customerOrder(q:Query,owner:string,input:unknown){
  const d=customerSchema.parse(input);const seller=await activeSeller(q,owner)
  const previous=await one(q,'select * from customer_orders where owner_id=$1 and request_id=$2',[owner,d.request]);if(previous)return previous
  const isAdmin=seller.role==='ADMIN'
+ await checkPoLimits(q,owner,d.product,d.qty)
  const stock=isAdmin
   ?await rows(q,`select i.id item_id,i.cost price,p.name from inventory_items i join products p on i.product_id=p.id where p.id=$1 and not p.test_only and i.state='Available' order by i.created_at,i.id limit $2 for update of i skip locked`,[d.product,d.qty])
   :await rows(q,`select r.item_id,r.price,p.name from reseller_inventory r join inventory_items i on i.id=r.item_id join products p on i.product_id=p.id where r.owner_id=$1 and p.id=$2 and r.state='Available' order by i.created_at,i.id limit $3 for update of r skip locked`,[owner,d.product,d.qty])

@@ -5,11 +5,11 @@ import type {Metadata} from 'next'
 import {ThemeProvider} from '@/components/theme'
 
 export const metadata: Metadata = {
-  title: 'StockPulse | Inventory workspace',
+  title: 'MK Gaming Supply | Inventory workspace',
   description: 'Digital inventory, reseller orders and payments.',
 }
 
-const themeScript = `(function(){try{var t=localStorage.getItem('stockpulse-theme');var d=t==='dark'||(t!=='light'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);document.documentElement.style.colorScheme=d?'dark':'light';}catch(e){}})();`
+const themeScript = `(function(){try{var t=localStorage.getItem('stockpulse-theme');var d=t!=='light';document.documentElement.classList.toggle('dark',d);document.documentElement.style.colorScheme=d?'dark':'light';}catch(e){}})();`
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

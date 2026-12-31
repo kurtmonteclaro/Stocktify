@@ -21,7 +21,7 @@ async function request(path:string,attributes:Record<string,unknown>,requestId:s
 }
 export async function createQR(o:any,user:any,db=database(),post=request){
  const connection=await db
- const intent=await post('payment_intents',{amount:Number(o.total),currency:'PHP',payment_method_allowed:['qrph'],description:'StockPulse '+o.id,metadata:{order_id:o.id}},o.request_id+'-intent')
+ const intent=await post('payment_intents',{amount:Number(o.total),currency:'PHP',payment_method_allowed:['qrph'],description:'MK Gaming Supply '+o.id,metadata:{order_id:o.id}},o.request_id+'-intent')
  await connection.query('update payments set intent=$1 where order_id=$2',[intent.id,o.id])
  const method=await post('payment_methods',{type:'qrph',billing:{name:user.name,email:user.email},expiry_seconds:1800},o.request_id+'-method')
  const attached=await post('payment_intents/'+intent.id+'/attach',{payment_method:method.id,client_key:intent.attributes.client_key},o.request_id+'-attach')

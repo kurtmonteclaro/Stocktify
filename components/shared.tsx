@@ -1,8 +1,8 @@
 'use client'
 import {AlertCircle,AlertTriangle,CheckCircle2,Clock,Flame,Hexagon,Diamond,Gamepad2,Layers3,KeyRound,Package,Search} from 'lucide-react'
 import type {ReactNode} from 'react'
-import {BrandLogo} from './brand'
-export {BrandLogo}
+import {BrandFull,BrandLogo} from './brand'
+export {BrandFull,BrandLogo}
 export type Row=Record<string,any>
 export type Data={user:Row,testTools?:boolean,testProducts?:Row[],paymongoEnabled?:boolean,products:Row[],shopListings?:Row[],orders:Row[],resellers:Row[],stock:Row[],notifications:Row[],settings:Row,merchant:Row,sheet:Row|null,pricing:Row[],qrChannels?:Row[],merchantQrChannels?:Row[],instructions?:Row[],defectiveReports?:Row[],gallery?:Row[],chatGroups?:Row[],chatPeers?:Row[],chatMessages?:Row[],messagePresets?:Row[],merchantName:string}
 export type Ctx={d:Data,go:(v:string)=>void,refresh:()=>Promise<void>,act:(op:string,input?:unknown,msg?:string)=>Promise<any>,toast:(m:string)=>void,openOrder:(id:string)=>void,openSale:(id:string)=>void}
@@ -49,6 +49,6 @@ export function Empty({children}:{children:ReactNode}){return <div className="em
 export function SearchBox({value,set,placeholder}:{value:string,set:(s:string)=>void,placeholder:string}){return <div className="search"><Search size={16}/><input aria-label={placeholder} value={value} placeholder={placeholder} onChange={e=>set(e.target.value)}/></div>}
 export function download(name:string,body:string,type='text/plain'){const url=URL.createObjectURL(new Blob([body],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),500)}
 export function csv(name:string,records:Row[]){if(!records.length)return;const enc=(v:any)=>{let s=String(v??'');if(/^[=+@\-\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'};const keys=Object.keys(records[0]);download(name,'\ufeff'+[keys.map(enc).join(','),...records.map(r=>keys.map(k=>enc(r[k])).join(','))].join('\r\n'),'text/csv;charset=utf-8')}
-export const receipt=(o:Row)=>['StockPulse · '+(o.payment_status==='Paid'?'Payment receipt':'Order summary'),o.id,timestamp(o.created_at),'Buyer: '+o.buyer,o.qty+' × '+o.product_name+' @ '+php(o.price,true),'Discount: '+php(o.discount,true),'Total: '+php(o.total,true),'Method: '+o.method,'Reference: '+(o.reference||'—'),'Payment: '+o.payment_status,'Order: '+o.status,o.instructions||''].filter(Boolean).join('\n')
+export const receipt=(o:Row)=>['MK Gaming Supply · '+(o.payment_status==='Paid'?'Payment receipt':'Order summary'),o.id,timestamp(o.created_at),'Buyer: '+o.buyer,o.qty+' × '+o.product_name+' @ '+php(o.price,true),'Discount: '+php(o.discount,true),'Total: '+php(o.total,true),'Method: '+o.method,'Reference: '+(o.reference||'—'),'Payment: '+o.payment_status,'Order: '+o.status,o.instructions||''].filter(Boolean).join('\n')
 export async function upload(file:File,kind:string){const f=new FormData();f.set('file',file);f.set('kind',kind);const r=await fetch('/api/upload',{method:'POST',body:f});const d=await r.json();if(!r.ok)throw Error(d.error);return d.path as string}
 export function SectionTitle({title,subtitle,children}:{title:string,subtitle:string,children?:ReactNode}){return <div className="pagehead"><div><h1>{title}</h1><p>{subtitle}</p></div><div className="actions">{children}</div></div>}

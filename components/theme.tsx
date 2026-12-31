@@ -18,22 +18,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>('light')
 
   useEffect(() => {
-    const stored = localStorage.getItem(STORAGE_KEY)
-    const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    const initial: Theme =
-      stored === 'dark' || stored === 'light' ? stored : mq.matches ? 'dark' : 'light'
+    // Dark matches the logo, so it is the default until someone picks light.
+    const initial: Theme = localStorage.getItem(STORAGE_KEY) === 'light' ? 'light' : 'dark'
     setThemeState(initial)
     applyTheme(initial)
-
-    const onSystemChange = (e: MediaQueryListEvent) => {
-      if (!localStorage.getItem(STORAGE_KEY)) {
-        const next: Theme = e.matches ? 'dark' : 'light'
-        setThemeState(next)
-        applyTheme(next)
-      }
-    }
-    mq.addEventListener('change', onSystemChange)
-    return () => mq.removeEventListener('change', onSystemChange)
   }, [])
 
   const setTheme = useCallback((next: Theme) => {

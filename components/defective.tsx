@@ -52,7 +52,7 @@ export function DefectiveLog(ctx: Ctx) {
           disabled={!list.length}
           onClick={() =>
             csv(
-              'stockpulse-defective-log.csv',
+              'mk-gaming-supply-defective-log.csv',
               list.map((r) => ({
                 date: r.created_at,
                 order_id: r.order_id,

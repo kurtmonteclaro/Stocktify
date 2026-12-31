@@ -2,7 +2,7 @@
 import {useState} from 'react'
 import {ShoppingBag,Store} from 'lucide-react'
 import {z} from 'zod'
-import {BrandLogo,Field} from './shared'
+import {BrandFull,Field} from './shared'
 import {Form,Run,val} from './forms'
 import {ThemeToggle} from './theme'
 import {browser} from '@/lib/browser'
@@ -20,7 +20,7 @@ export function Account({initial,error}:{initial:string,error:string}){
  const [mode,M]=useState(initial),[email,E]=useState(''),[message,N]=useState(error),[signupRole,setSignupRole]=useState<'RESELLER'|'CUSTOMER'>('RESELLER')
  const title:Record<string,string>={login:'Welcome back',register:'Create an account',otp:'Verify your email',forgot:'Reset your password',reset:'Set a new password'}
  const googleHref=mode==='register'?`/api/auth/google?role=${signupRole}`:'/api/auth/google'
- return <main className="authpage"><section className="panel authcard"><div className="receiptbrand" style={{marginBottom:22}}><BrandLogo href="/" size="md"/><ThemeToggle/></div><h1>{title[mode]}</h1><p>{mode==='login'?'Sign in with your credentials or continue with Google.':mode==='register'?'Choose Customer or Reseller to create your StockPulse account.':mode==='otp'?'Enter the six-digit code sent to '+email+'.':mode==='forgot'?'We’ll email a secure password reset link.':'Manage your StockPulse account.'}</p>{message&&<div className="notice" role="status">{message}</div>}
+ return <main className="authpage"><section className="panel authcard"><div className="authbrand"><a href="/"><BrandFull/></a><ThemeToggle/></div><h1>{title[mode]}</h1><p>{mode==='login'?'Sign in with your credentials or continue with Google.':mode==='register'?'Choose Customer or Reseller to create your MK Gaming Supply account.':mode==='otp'?'Enter the six-digit code sent to '+email+'.':mode==='forgot'?'We’ll email a secure password reset link.':'Manage your MK Gaming Supply account.'}</p>{message&&<div className="notice" role="status">{message}</div>}
  {mode==='register'&&<div className="role-toggle" role="tablist" aria-label="Account role">
   <button type="button" role="tab" aria-selected={signupRole==='RESELLER'} className={signupRole==='RESELLER'?'active':''} onClick={()=>setSignupRole('RESELLER')}><Store size={14}/>Reseller</button>
   <button type="button" role="tab" aria-selected={signupRole==='CUSTOMER'} className={signupRole==='CUSTOMER'?'active':''} onClick={()=>setSignupRole('CUSTOMER')}><ShoppingBag size={14}/>Customer</button>
@@ -71,9 +71,9 @@ export function Account({initial,error}:{initial:string,error:string}){
 export function RoleOnboarding({email,name}:{email:string,name:string}){
  const [role,setRole]=useState<'CUSTOMER'|'RESELLER'>('CUSTOMER')
  return <main className="authpage"><section className="panel authcard">
-  <div className="receiptbrand" style={{marginBottom:22}}><BrandLogo href="/" size="md"/><ThemeToggle/></div>
+  <div className="authbrand"><a href="/"><BrandFull/></a><ThemeToggle/></div>
   <h1>Choose your account type</h1>
-  <p>Signed in as <b>{name}</b> ({email}). Select how you will use StockPulse.</p>
+  <p>Signed in as <b>{name}</b> ({email}). Select how you will use MK Gaming Supply.</p>
   <div className="role-toggle" role="tablist" aria-label="Account role">
    <button type="button" role="tab" aria-selected={role==='CUSTOMER'} className={role==='CUSTOMER'?'active':''} onClick={()=>setRole('CUSTOMER')}><ShoppingBag size={14}/>Customer</button>
    <button type="button" role="tab" aria-selected={role==='RESELLER'} className={role==='RESELLER'?'active':''} onClick={()=>setRole('RESELLER')}><Store size={14}/>Reseller</button>
@@ -105,7 +105,7 @@ export function Mfa(){
    const {data,error}=await a.listFactors()
    if(error)throw error
    if(data.totp.length){F(data.totp[0].id);M('Enter the current 6-digit code from your authenticator app.')}
-   else{const {data:r,error}=await a.enroll({factorType:'totp',friendlyName:'StockPulse '+Date.now()});if(error)throw error;F(r.id);Q(r.totp.qr_code);M('Scan this QR in your authenticator app, then enter the 6-digit code.')}
+   else{const {data:r,error}=await a.enroll({factorType:'totp',friendlyName:'MK Gaming Supply '+Date.now()});if(error)throw error;F(r.id);Q(r.totp.qr_code);M('Scan this QR in your authenticator app, then enter the 6-digit code.')}
   }catch(e){E((e as Error).message)}
   finally{B(false)}
  }

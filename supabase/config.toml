@@ -27,7 +27,7 @@ otp_length = 6
 otp_expiry = 900
 
 [auth.email.template.confirmation]
-subject = "Your StockPulse verification code"
+subject = "Your MK Gaming Supply verification code"
 content_path = "./supabase/templates/confirmation.html"
 
 [auth.mfa.totp]

@@ -62,7 +62,7 @@ export async function rate(key:string,limit=90){
 export function failure(e:unknown){
  const conflict=(e as any)?.code==='23505'
  const message=e instanceof AppError?e.message:e instanceof ZodError?'Check the submitted fields. '+e.issues.map(i=>i.path.join('.')+' '+i.message).join(', '):conflict?'This entry or payment reference already exists.':'The request could not be completed.'
- if(!(e instanceof AppError||e instanceof ZodError||conflict))console.error('StockPulse request error', (e as any)?.code|| (e as any)?.name)
+ if(!(e instanceof AppError||e instanceof ZodError||conflict))console.error('MK Gaming Supply request error', (e as any)?.code|| (e as any)?.name)
  return Response.json({error:message},{status:e instanceof AppError?e.status:e instanceof ZodError?400:conflict?409:500})
 }
 

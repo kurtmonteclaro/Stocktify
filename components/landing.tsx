@@ -1,7 +1,7 @@
 'use client'
 import {useMemo,useState} from 'react'
 import {ArrowRight,ChevronDown} from 'lucide-react'
-import {BrandLogo} from './brand'
+import {BrandFull,BrandLogo} from './brand'
 import {ThemeToggle} from './theme'
 import {CollapsibleGameGroups} from './collapsible-games'
 import {ProductIcon,SearchBox,Status,php} from './shared'
@@ -67,6 +67,7 @@ export function LandingPage({ items }: { items: PublicCatalogItem[] }) {
         <div className="landing-hero-grid" aria-hidden="true" />
         <div className="landing-container landing-hero-inner">
           <div className="landing-hero-copy">
+            <BrandFull />
             <h1>Digital game stock, simplified.</h1>
             <p>
               Bulk-parse stock codes, verify reseller QR payments, and release customer orders from one clean workspace.
@@ -215,7 +216,7 @@ export function LandingPage({ items }: { items: PublicCatalogItem[] }) {
         <div className="landing-container landing-footer-inner">
           <div className="landing-footer-brand">
             <BrandLogo size="sm" />
-            <small>© 2026 StockPulse</small>
+            <small>© 2026 MK Gaming Supply</small>
           </div>
           <div className="landing-footer-links">
             <a href="#games">Available Stock</a>

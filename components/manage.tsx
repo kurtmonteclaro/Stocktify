@@ -210,7 +210,7 @@ export function Settings(ctx:Ctx&{showSheet?:boolean}){
     <div className="settings-row">
      <div>
       <h3>Session</h3>
-      <p>Sign out of your StockPulse account on this device.</p>
+      <p>Sign out of your MK Gaming Supply account on this device.</p>
      </div>
      <button type="button" className="btn-danger-outline settings-btn" disabled={signingOut} onClick={onSignOut}><LogOut size={14}/>{signingOut?'Signing out…':'Sign out'}</button>
     </div>

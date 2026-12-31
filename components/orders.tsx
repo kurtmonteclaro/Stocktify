@@ -155,7 +155,7 @@ export function Orders(ctx: Ctx & { view: string; owner?: string }) {
             disabled={!list.length}
             onClick={() =>
               csv(
-                'stockpulse-' + view.toLowerCase() + '.csv',
+                'mk-gaming-supply-' + view.toLowerCase() + '.csv',
                 list.map((o) => ({
                   order: o.order_number ? `Order #${o.order_number}` : o.id,
                   buyer: o.buyer,

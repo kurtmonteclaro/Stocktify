@@ -151,7 +151,7 @@ async function connect():Promise<Database>{
   }else{
    await ensureSchema(db)
   }
- }catch(e){console.error('StockPulse schema migration check failed', (e as Error)?.message)}
+ }catch(e){console.error('MK Gaming Supply schema migration check failed', (e as Error)?.message)}
  return db
 }
 
@@ -160,7 +160,7 @@ export const database=async()=>{
  const db=await (globalDb.stockpulse??=connect())
  if(globalDb.stockpulseSchema!==SCHEMA_VERSION){
   globalDb.stockpulseSchema=SCHEMA_VERSION
-  try{await ensureSchema(db)}catch(e){console.error('StockPulse schema sync failed', (e as Error)?.message)}
+  try{await ensureSchema(db)}catch(e){console.error('MK Gaming Supply schema sync failed', (e as Error)?.message)}
  }
  return db
 }

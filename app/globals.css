@@ -2,24 +2,24 @@
 
 :root {
   color-scheme: light;
-  --bg: #f8fafc;
+  --bg: #f7f7f8;
   --surface: #ffffff;
-  --surface-subtle: #f1f5f9;
-  --surface-hover: #f1f5f9;
+  --surface-subtle: #f1f1f3;
+  --surface-hover: #f1f1f3;
   --side: #ffffff;
   --topbar: rgba(255, 255, 255, 0.88);
-  --border: #e2e8f0;
-  --border-subtle: #eef2f6;
-  --border-strong: #cbd5e1;
-  --text: #0f172a;
-  --text-secondary: #334155;
-  --muted: #64748b;
-  --muted-soft: #94a3b8;
+  --border: #e4e4e7;
+  --border-subtle: #eeeef0;
+  --border-strong: #cfcfd4;
+  --text: #141416;
+  --text-secondary: #3f3f46;
+  --muted: #6b6b74;
+  --muted-soft: #9d9da6;
   --input-bg: #ffffff;
-  --accent: #4f46e5;
-  --accent-hover: #4338ca;
-  --accent-soft: rgba(79, 70, 229, 0.08);
-  --accent-border: rgba(79, 70, 229, 0.22);
+  --accent: #18181b;
+  --accent-hover: #3a3a40;
+  --accent-soft: rgba(24, 24, 27, 0.06);
+  --accent-border: rgba(24, 24, 27, 0.2);
   --accent-fg: #ffffff;
   --good: #0f766e;
   --good-bg: rgba(15, 118, 110, 0.08);
@@ -30,41 +30,41 @@
   --bad: #be123c;
   --bad-bg: rgba(190, 18, 60, 0.07);
   --bad-border: rgba(190, 18, 60, 0.18);
-  --chart-grid: #e2e8f0;
-  --chart-track: #e2e8f0;
-  --chart-primary: #4f46e5;
+  --chart-grid: #e4e4e7;
+  --chart-track: #e4e4e7;
+  --chart-primary: #18181b;
   --chart-secondary: #0f766e;
-  --chart-tertiary: #94a3b8;
+  --chart-tertiary: #a1a1aa;
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
   --shadow-modal: 0 24px 64px rgba(15, 23, 42, 0.16);
-  --overlay: rgba(15, 23, 42, 0.45);
-  --toast-bg: #0f172a;
-  --toast-fg: #f8fafc;
+  --overlay: rgba(15, 15, 17, 0.5);
+  --toast-bg: #141416;
+  --toast-fg: #f7f7f8;
   --toast-border: rgba(255, 255, 255, 0.08);
   --t: 150ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 html.dark {
   color-scheme: dark;
-  --bg: #0b0e13;
-  --surface: #11151c;
-  --surface-subtle: #151a23;
-  --surface-hover: #171c24;
-  --side: #0e1218;
-  --topbar: rgba(14, 18, 24, 0.88);
+  --bg: #0d0d0f;
+  --surface: #141416;
+  --surface-subtle: #1b1b1e;
+  --surface-hover: #1f1f23;
+  --side: #111113;
+  --topbar: rgba(17, 17, 19, 0.88);
   --border: rgba(255, 255, 255, 0.08);
   --border-subtle: rgba(255, 255, 255, 0.05);
   --border-strong: rgba(255, 255, 255, 0.14);
-  --text: #e6e8eb;
-  --text-secondary: #b4bcc8;
-  --muted: #8b95a5;
-  --muted-soft: #647082;
-  --input-bg: #0c1016;
-  --accent: #818cf8;
-  --accent-hover: #939df9;
-  --accent-soft: rgba(129, 140, 248, 0.12);
-  --accent-border: rgba(129, 140, 248, 0.25);
-  --accent-fg: #0b0e13;
+  --text: #ececef;
+  --text-secondary: #bdbdc5;
+  --muted: #92929c;
+  --muted-soft: #6c6c76;
+  --input-bg: #0f0f11;
+  --accent: #dcdce2;
+  --accent-hover: #ffffff;
+  --accent-soft: rgba(220, 220, 226, 0.09);
+  --accent-border: rgba(220, 220, 226, 0.24);
+  --accent-fg: #141416;
   --good: #5eead4;
   --good-bg: rgba(94, 234, 212, 0.09);
   --good-border: rgba(94, 234, 212, 0.2);
@@ -76,14 +76,14 @@ html.dark {
   --bad-border: rgba(242, 139, 149, 0.22);
   --chart-grid: rgba(255, 255, 255, 0.07);
   --chart-track: rgba(255, 255, 255, 0.08);
-  --chart-primary: #818cf8;
+  --chart-primary: #dcdce2;
   --chart-secondary: #5eead4;
-  --chart-tertiary: #64748b;
+  --chart-tertiary: #6c6c76;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
   --shadow-modal: 0 24px 72px rgba(0, 0, 0, 0.56);
   --overlay: rgba(0, 0, 0, 0.65);
-  --toast-bg: #181e28;
-  --toast-fg: #e6e8eb;
+  --toast-bg: #1f1f23;
+  --toast-fg: #ececef;
   --toast-border: rgba(255, 255, 255, 0.12);
 }
 
@@ -276,19 +276,64 @@ input[type="number"] {
 }
 
 .brandpulse {
-  color: var(--accent);
+  color: var(--muted);
 }
 
 .brandmark {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  background: var(--accent);
-  color: var(--accent-fg);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  background: #141416;
+  padding: 2px 4px;
   flex-shrink: 0;
+}
+
+.authbrand {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  margin-bottom: 20px;
+}
+
+.authbrand .themetoggle {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.brandfull {
+  display: block;
+  width: 210px;
+  max-width: 100%;
+  height: auto;
+  border-radius: 12px;
+}
+
+.landing-hero .brandfull {
+  width: 250px;
+  mix-blend-mode: lighten;
+  margin-bottom: 24px;
+}
+
+/* The full name needs less room here than the default logo size takes. */
+.brandrow .brand {
+  font-size: 14.5px !important;
+}
+
+@media (max-width: 520px) {
+  .landing-nav .brandword {
+    display: none;
+  }
+}
+
+/* Brushed-silver primary button, taken from the logo lettering. */
+html.dark .btn.primary,
+.landing-hero .btn.primary {
+  background-image: linear-gradient(180deg, #ffffff, #c6c6ce);
+  border-color: #dcdce2;
+  color: #141416;
+}
+
+html.dark .btn.primary:hover:not(:disabled),
+.landing-hero .btn.primary:hover {
+  background-image: linear-gradient(180deg, #ffffff, #e4e4e8);
 }
 
 .workspaceid {
@@ -2991,8 +3036,8 @@ html.dark .stepper > span.done b {
 .landing-hero {
   position: relative;
   overflow: hidden;
-  background: #0b0e13;
-  color: #e6e8eb;
+  background: #141416;
+  color: #ececef;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   padding: clamp(56px, 7vw, 96px) 0;
 }
@@ -3003,7 +3048,7 @@ html.dark .stepper > span.done b {
   transform: translateX(-50%);
   width: 760px;
   height: 400px;
-  background: radial-gradient(ellipse at center, rgba(129, 140, 248, 0.2) 0%, rgba(129, 140, 248, 0.03) 50%, transparent 72%);
+  background: radial-gradient(ellipse at center, rgba(220, 220, 226, 0.1) 0%, rgba(220, 220, 226, 0.02) 50%, transparent 72%);
   pointer-events: none;
 }
 
@@ -3020,7 +3065,6 @@ html.dark .stepper > span.done b {
 
 .landing-hero-inner {
   position: relative;
-  z-index: 1;
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
   gap: clamp(32px, 5vw, 60px);
@@ -3028,7 +3072,7 @@ html.dark .stepper > span.done b {
 }
 
 .landing-hero-copy h1 {
-  color: #f8fafc;
+  color: #ffffff;
   font-size: clamp(34px, 4vw, 48px);
   line-height: 1.06;
   letter-spacing: -0.04em;
@@ -3036,7 +3080,7 @@ html.dark .stepper > span.done b {
 }
 
 .landing-hero-copy p {
-  color: #9aa3ae;
+  color: #a6a6af;
   font-size: 15.5px;
   line-height: 1.6;
   max-width: 460px;
@@ -3052,7 +3096,7 @@ html.dark .stepper > span.done b {
 .landing-hero-sec {
   background: transparent !important;
   border-color: rgba(255, 255, 255, 0.16) !important;
-  color: #e6e8eb !important;
+  color: #ececef !important;
 }
 
 .landing-hero-sec:hover {
@@ -3060,7 +3104,7 @@ html.dark .stepper > span.done b {
 }
 
 .landing-preview {
-  background: #11151c;
+  background: #1b1b1e;
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: 10px;
   overflow: hidden;
@@ -3073,7 +3117,7 @@ html.dark .stepper > span.done b {
   padding: 11px 16px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
   font-size: 12px;
-  color: #8b95a5;
+  color: #92929c;
 }
 
 .landing-preview-body {
@@ -3085,7 +3129,7 @@ html.dark .stepper > span.done b {
 .landing-preview-group {
   border: 1px solid rgba(255, 255, 255, 0.07);
   border-radius: 8px;
-  background: #0e1218;
+  background: #141416;
   overflow: hidden;
 }
 
@@ -3095,7 +3139,7 @@ html.dark .stepper > span.done b {
   align-items: center;
   justify-content: space-between;
   padding: 10px 13px;
-  color: #e6e8eb;
+  color: #ececef;
   font-size: 13px;
 }
 
@@ -3104,7 +3148,7 @@ html.dark .stepper > span.done b {
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: #9aa3ae;
+  color: #a6a6af;
 }
 
 .landing-preview-rows {
@@ -3119,12 +3163,12 @@ html.dark .stepper > span.done b {
   justify-content: space-between;
   align-items: center;
   font-size: 12px;
-  color: #8b95a5;
+  color: #92929c;
   padding: 3px 0;
 }
 
 .landing-preview-row b {
-  color: #e6e8eb;
+  color: #ececef;
 }
 
 /* Hairline-divided 3-pillar typographic strip */
@@ -3574,7 +3618,7 @@ html.dark .stepper > span.done b {
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-fg);
 }
 
 .chat-drawer {

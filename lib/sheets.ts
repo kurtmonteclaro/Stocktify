@@ -22,7 +22,7 @@ export async function connectSheet(u:any,code:string){
  const info=await fetch('https://www.googleapis.com/oauth2/v2/userinfo',{headers:{Authorization:'Bearer '+t.access_token}});check(info.ok,'Google account unavailable.',502)
  const email=z.email().parse((await info.json()).email)
  const db=await database();const old=await one(db,'select * from google_sheet_connections where owner_id=$1',[u.id])
- const sheet=old?.email===email?old.sheet_id:(await sheets('','POST',t.access_token,{properties:{title:'StockPulse · '+u.name},sheets:tabs.map(title=>({properties:{title}}))})).spreadsheetId
+ const sheet=old?.email===email?old.sheet_id:(await sheets('','POST',t.access_token,{properties:{title:'MK Gaming Supply · '+u.name},sheets:tabs.map(title=>({properties:{title}}))})).spreadsheetId
  await db.query('insert into google_sheet_connections(owner_id,email,sheet_id,refresh_token) values($1,$2,$3,$4) on conflict(owner_id) do update set email=excluded.email,sheet_id=excluded.sheet_id,refresh_token=excluded.refresh_token,synced_at=null',[u.id,email,sheet,seal(t.refresh_token)])
  await syncSheet(u.id)
 }

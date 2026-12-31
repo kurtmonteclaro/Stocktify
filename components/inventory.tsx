@@ -300,7 +300,7 @@ export function Inventory(ctx:Ctx){
  const categories=['All categories',...new Set(d.products.filter(p=>game==='All games'||p.game===game).map(p=>p.category))]
  const subtypes=['All subtypes',...new Set(d.products.filter(p=>(game==='All games'||p.game===game)&&(cat==='All categories'||p.category===cat)).map(p=>p.subtype))]
  const list=d.products.filter(p=>(filter==='Archived'?p.archived:!p.archived)&&(filter!=='Low stock'||p.available<=p.threshold)&&(game==='All games'||p.game===game)&&(cat==='All categories'||p.category===cat)&&(sub==='All subtypes'||p.subtype===sub)&&[p.name,p.game,p.category,p.subtype].join(' ').toLowerCase().includes(search.toLowerCase()))
- function exportCSV(){csv('stockpulse-inventory.csv',list.map(p=>({id:p.id,name:p.name,game:p.game,category:p.category,subtype:p.subtype,cost:p.cost/100,price:p.price/100,threshold:p.threshold,qty:0,available:p.available,reserved:p.reserved,sold:p.sold,raw:'',description:p.description})))}
+ function exportCSV(){csv('mk-gaming-supply-inventory.csv',list.map(p=>({id:p.id,name:p.name,game:p.game,category:p.category,subtype:p.subtype,cost:p.cost/100,price:p.price/100,threshold:p.threshold,qty:0,available:p.available,reserved:p.reserved,sold:p.sold,raw:'',description:p.description})))}
  const pendingDefective=(d.defectiveReports||[]).filter((r:Row)=>r.status==='Pending').length
  return <><SectionTitle title="Manage inventory" subtitle="Filter by Game → Category → Subtype and update selling prices for unsold stock. Unit cost is locked."><Button onClick={()=>I(true)}><ArrowUpFromLine size={15}/>Import CSV</Button><Button disabled={!list.length} onClick={exportCSV}><ArrowDownToLine size={15}/>Export</Button><Button variant="default" onClick={()=>go('Restock')}><Plus size={15}/>Add stock</Button></SectionTitle><div className="tabs"><button onClick={()=>go('Restock')}>Add stock &amp; overview</button><button className="selected">Manage inventory</button><button onClick={()=>go('Defective')}>Defective items{pendingDefective>0?` (${pendingDefective})`:''}</button></div>
  <section className="panel"><div className="toolbar">
@@ -457,7 +457,7 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search
   <div className="actionbar" style={{marginBottom:12}}>
     <Button size="sm" variant={sheetMode==='sheet'?'default':'outline'} onClick={()=>setSheetMode('sheet')}>Sheet view</Button>
     <Button size="sm" variant={sheetMode==='notepad'?'default':'outline'} onClick={()=>{setShowNotepad(false);setSheetMode('notepad')}}>Notepad view</Button>
-    <Button size="sm" disabled={!filteredStock.length} onClick={()=>csv('stockpulse-my-inventory.csv',filteredStock.map(i=>({product:i.product_name,game:i.game,category:i.category,subtype:i.subtype,username:parseAccount(i.secret)?.username||'',password:parseAccount(i.secret)?.password||'',code:parseAccount(i.secret)?'':i.secret||'',status:i.state.toUpperCase(),notes:i.notes||'',cost_php:Number(i.price||0)/100,order_id:i.order_id})))}><FileSpreadsheet size={13}/>Export CSV</Button>
+    <Button size="sm" disabled={!filteredStock.length} onClick={()=>csv('mk-gaming-supply-my-inventory.csv',filteredStock.map(i=>({product:i.product_name,game:i.game,category:i.category,subtype:i.subtype,username:parseAccount(i.secret)?.username||'',password:parseAccount(i.secret)?.password||'',code:parseAccount(i.secret)?'':i.secret||'',status:i.state.toUpperCase(),notes:i.notes||'',cost_php:Number(i.price||0)/100,order_id:i.order_id})))}><FileSpreadsheet size={13}/>Export CSV</Button>
     <Button size="sm" disabled={!filteredStock.length} onClick={async()=>{await navigator.clipboard.writeText(notepadText);toast('Stock list copied')}}><Copy size={13}/>Copy list</Button>
   </div>
   <div className="toolbar">
@@ -484,7 +484,7 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search
     />
     <div className="actionbar" style={{marginTop:10}}>
      <Button size="sm" variant="default" disabled={!filteredStock.length} onClick={async()=>{await navigator.clipboard.writeText(notepadText);toast('Notepad copied')}}><Copy size={13}/>Copy notepad</Button>
-     <Button size="sm" disabled={!filteredStock.length} onClick={()=>download('stockpulse-notepad.txt',notepadText)}><ArrowDownToLine size={13}/>Download .txt</Button>
+     <Button size="sm" disabled={!filteredStock.length} onClick={()=>download('mk-gaming-supply-notepad.txt',notepadText)}><ArrowDownToLine size={13}/>Download .txt</Button>
     </div>
    </div>
   ):(

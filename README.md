@@ -1,6 +1,6 @@
-# StockPulse
+# MK Gaming Supply
 
-StockPulse manages a single merchant’s digital stock, reseller purchases, customer orders, and payments. The Next.js App Router serves the TypeScript frontend and authenticated API. Supabase provides PostgreSQL, Auth, private Storage, and Realtime notifications. Prices and ledger amounts use integer PHP centavos. The interface displays dates in Asia/Manila.
+MK Gaming Supply manages a single merchant’s digital stock, reseller purchases, customer orders, and payments. The Next.js App Router serves the TypeScript frontend and authenticated API. Supabase provides PostgreSQL, Auth, private Storage, and Realtime notifications. Prices and ledger amounts use integer PHP centavos. The interface displays dates in Asia/Manila.
 
 ## Run locally
 
@@ -17,7 +17,7 @@ To explore the reseller interface with sample purchases, set `STOCKPULSE_SAMPLE_
 
 ## Connect Supabase
 
-1. Create a dedicated Supabase project. Copy `.env.example` to `.env.local`. Set the exact application origin, project URL, public anon or publishable key, server-side service role or secret key, and PostgreSQL connection string. Use the project’s transaction pooler for serverless deployments, a trusted database role with access to the StockPulse tables, and certificate-verified TLS for remote connections.
+1. Create a dedicated Supabase project. Copy `.env.example` to `.env.local`. Set the exact application origin, project URL, public anon or publishable key, server-side service role or secret key, and PostgreSQL connection string. Use the project’s transaction pooler for serverless deployments, a trusted database role with access to the MK Gaming Supply tables, and certificate-verified TLS for remote connections.
 2. Apply `supabase/migrations/001_core.sql`, `002_supabase.sql`, and `003_reliability.sql` in that order. With the Supabase CLI, run `supabase link --project-ref YOUR_PROJECT_REF` and `supabase db push`. The `.fixture` file belongs to the local sample. The migrations create application tables, constraints, signup automation, RLS, the Realtime publication entry, and the private file bucket.
 3. In Authentication, enable email/password signup, email confirmation, a ten-character minimum password, six-digit email OTPs, and TOTP enrollment and verification. Configure SMTP. Use the contents of `supabase/templates/confirmation.html` for the signup confirmation template. Keep the recovery email’s confirmation URL. The supplied `supabase/config.toml` carries the local settings. [Supabase email templates](https://supabase.com/docs/guides/auth/auth-email-templates)
 4. Set the Auth site URL to the application origin. Allow `/auth/callback` and `/auth/callback?reset=1` on that origin. To enable Google sign-in, enable Google in Supabase Auth, configure its client ID and secret, and register the Supabase Auth callback URL displayed by the provider panel with Google. [Supabase Google login](https://supabase.com/docs/guides/auth/social-login/auth-google)
@@ -37,7 +37,7 @@ The migration records the assignment in the audit log. A partial unique index pe
 
 ## Configure PayMongo QR Ph
 
-1. Enable QR Ph for the owner’s PayMongo merchant account. Begin with `PAYMONGO_MODE=test`, the merchant’s `sk_test_` secret, and its display name. Configure test and live secrets in their respective environments.
+1. Enable QR Ph for the owner’s PayMongo merchant account. Begin with `PAYMONGO_MODE=test`, and the merchant’s `sk_test_` secret. Configure test and live secrets in their respective environments.
 2. Register an HTTPS webhook for `/api/webhooks/paymongo` in the same merchant environment. Subscribe to `payment.paid`, `payment.failed`, and `payment.refund.updated`. Put that endpoint’s signing secret in `PAYMONGO_WEBHOOK_SECRET`. PayMongo needs a reachable URL, including during sandbox testing. [PayMongo webhook setup](https://docs.paymongo.com/docs/developer-tools-webhook-setup-management)
 3. Restock a test product. Sign in as a reseller, select Buy Stock, choose QR Ph, and proceed. The server locks available units, snapshots the reseller price, and creates the intent, payment method and attachment. The modal displays the provider’s image for the exact PHP amount. GCash and participating bank apps use this QR Ph flow. [PayMongo QR Ph API](https://docs.paymongo.com/docs/payment-acceptance-qr-ph-api)
 4. Use PayMongo’s sandbox facilities to complete a test transaction. Verify the signed callback, completed order, receipt, stock transfer and notifications in both accounts. The status refresh reads the server-side order. Webhook processing verifies timestamp, environment, signature, intent, amount, currency and payment status. [PayMongo payment events](https://docs.paymongo.com/docs/developer-tools-webhooks-events)

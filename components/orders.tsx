@@ -548,8 +548,10 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
   }, [isAdmin, d.products, available])
 
   // Admin can also sell straight to a reseller. Tester accounts only ever see test stock.
-  const [toReseller, setToReseller] = useState(false)
-  const [resellerId, setResellerId] = useState('')
+  // "to:<reseller id>" opens the popup ready to deliver to that reseller.
+  const directTo = isAdmin && ctx.selected?.startsWith('to:') ? ctx.selected.slice(3) : ''
+  const [toReseller, setToReseller] = useState(Boolean(directTo))
+  const [resellerId, setResellerId] = useState(directTo)
   const [paid, setPaid] = useState(false)
   const [directMethod, setDirectMethod] = useState('Cash')
   const resellers = isAdmin ? (d.resellers || []).filter((r) => !r.suspended) : []
@@ -574,18 +576,17 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
 
   const qrChannels = (d.qrChannels || []).filter((c) => c.enabled)
 
-  const [id, setId] = useState(ctx.selected || '')
+  const [id, setId] = useState(directTo ? '' : ctx.selected || '')
   const p = saleProducts.find((r) => r.id === id) || saleProducts[0]
   const units = isAdmin ? [] : available.filter((s) => s.product_id === p?.id)
   const max = isAdmin ? Number(p?.count || 0) : units.length
 
   const [qty, setQty] = useState(1)
   const [priceTyped, setPriceTyped] = useState(false)
-  // A reseller's own special price comes first, then your saved default, then the item price.
-  const sellCentsFor = (product: Row, reseller?: Row) => {
-    const special = reseller && (d.pricing || []).find((r) => r.owner_id === reseller.id && r.product_id === product.id)
-    return Number(special ? special.price : (sellPriceMap.get(product.id) ?? product.price))
-  }
+  const presetFor = (product?: Row, reseller?: Row) => (d.pricing || []).find((r) => r.owner_id === reseller?.id && r.product_id === product?.id)
+  // Resellers pay their own preset price, or the item's standard price. Customers pay your saved default.
+  const sellCentsFor = (product: Row, reseller?: Row, direct = toReseller) =>
+    Number(direct ? (presetFor(product, reseller)?.price ?? product.price) : (sellPriceMap.get(product.id) ?? product.price))
   const minQty = Number(limitMap.get(p?.id)?.min_qty || 1)
   const savedMax = Number(limitMap.get(p?.id)?.max_qty || 0)
   const maxQty = savedMax ? Math.min(savedMax, max) : max
@@ -664,7 +665,7 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
     const next = products.find((r) => r.id === (productId || id)) || products[0]
     if (next) setId(next.id)
     loadDefaults(next)
-    if (next) setPrice((sellCentsFor(next) / 100).toFixed(2))
+    if (next) setPrice((sellCentsFor(next, undefined, false) / 100).toFixed(2))
     setToReseller(false)
     setResellerId('')
     setPaid(false)
@@ -677,17 +678,17 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
     setPoModalOpen(true)
   }
 
-  function chooseBuyer(reseller?: Row) {
+  function chooseBuyer(reseller?: Row, direct = true) {
     setResellerId(reseller?.id || '')
     // Keep a price that was typed by hand.
-    if (p && !priceTyped) setPrice((sellCentsFor(p, reseller) / 100).toFixed(2))
+    if (p && !priceTyped) setPrice((sellCentsFor(p, reseller, direct) / 100).toFixed(2))
   }
   async function saveDefaults() {
     if (!p) return
     setSavingDefaults(true)
     try {
       const min = Number(draftMin || 1)
-      await act('savePoDefaults', { product: p.id, sellPrice: unitCents, minQty: min, maxQty: draftMax ? Number(draftMax) : null }, 'Default price and quantity saved')
+      await act('savePoDefaults', { product: p.id, sellPrice: toReseller ? (sellPriceMap.get(p.id) ?? Number(p.price)) : unitCents, minQty: min, maxQty: draftMax ? Number(draftMax) : null }, toReseller ? 'Default quantity saved' : 'Default price and quantity saved')
       setQty((q) => Math.max(min, draftMax ? Math.min(q, Number(draftMax)) : q))
       setEditDefaults(false)
     } catch (e: any) {
@@ -696,6 +697,20 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
       setSavingDefaults(false)
     }
   }
+
+  async function saveResellerPrice() {
+    if (!p || !buyer) return
+    setSavingDefaults(true)
+    try {
+      await act('pricing', { id: buyer.id, product: p.id, price: unitCents }, `Price saved for ${buyer.name}`)
+      setPriceTyped(false)
+    } catch (e: any) {
+      toast(e.message || 'Could not save price')
+    } finally {
+      setSavingDefaults(false)
+    }
+  }
+  const buyerCents = p && buyer ? sellCentsFor(p, buyer, true) : 0
 
   return (
       <>
@@ -732,7 +747,7 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
           {products.length > 0 ? (
             <div className="cataloggrid">
               {products.map((item) => {
-                const sellCents = sellCentsFor(item)
+                const sellCents = sellCentsFor(item, undefined, false)
                 const limits = limitMap.get(item.id)
                 const gCount = (d.gallery || []).filter((img) => img.product_id === item.id).length
                 return (
@@ -843,10 +858,10 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
           >
             {isAdmin && (
               <div className="sellto" role="group" aria-label="Sell to">
-                <button type="button" aria-pressed={!toReseller} className={'po-qr-pill ' + (toReseller ? '' : 'active')} onClick={() => { setToReseller(false); chooseBuyer() }}>
+                <button type="button" aria-pressed={!toReseller} className={'po-qr-pill ' + (toReseller ? '' : 'active')} onClick={() => { setToReseller(false); chooseBuyer(undefined, false) }}>
                   <b>Customer</b>
                 </button>
-                <button type="button" aria-pressed={toReseller} className={'po-qr-pill ' + (toReseller ? 'active' : '')} onClick={() => { setToReseller(true); setDiscount('0') }}>
+                <button type="button" aria-pressed={toReseller} className={'po-qr-pill ' + (toReseller ? 'active' : '')} onClick={() => { setToReseller(true); setDiscount('0'); chooseBuyer() }}>
                   <b>Reseller</b>
                 </button>
               </div>
@@ -965,9 +980,26 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                 </div>
 
                 {p && <div className="podefaults wide">
+                  {buyer && (
+                    <div>
+                      <span>
+                        {presetFor(p, buyer) ? `${buyer.name}'s price` : 'Standard price'}: {php(buyerCents, true)}
+                      </span>
+                      {unitCents !== buyerCents && (
+                        <span className="actions">
+                          <button type="button" className="locktoggle" onClick={() => { setPrice((buyerCents / 100).toFixed(2)); setPriceTyped(false) }}>
+                            Use it
+                          </button>
+                          <button type="button" className="locktoggle" disabled={savingDefaults || unitCents < 100} onClick={saveResellerPrice}>
+                            Save {php(unitCents, true)} as their price
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <div>
                     <span>
-                      Default: {php(sellPriceMap.get(p.id) ?? Number(p.price), true)} · {savedMax ? `${minQty}–${savedMax}` : `${minQty} or more`} per order
+                      {toReseller ? 'Quantity' : `Default: ${php(sellPriceMap.get(p.id) ?? Number(p.price), true)}`} · {savedMax ? `${minQty}–${savedMax}` : `${minQty} or more`} per order
                     </span>
                     <button
                       type="button"
@@ -979,7 +1011,7 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                         setEditDefaults((v) => !v)
                       }}
                     >
-                      <Settings2 size={11} /> {editDefaults ? 'Close' : 'Set defaults'}
+                      <Settings2 size={11} /> {editDefaults ? 'Close' : toReseller ? 'Set quantity limits' : 'Set defaults'}
                     </button>
                   </div>
                   {editDefaults && (
@@ -1062,7 +1094,7 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
                 {minQty > max && max > 0 ? (
                   <p className="notice buywarning wide" role="alert">
                     <AlertTriangle size={15} />
-                    <span>Your minimum is {minQty} but only {max} available. Lower it in Set defaults to sell these.</span>
+                    <span>Your minimum is {minQty} but only {max} available. Lower the saved minimum to sell these.</span>
                   </p>
                 ) : qty > max ? (
                   <p className="notice buywarning wide" role="alert">

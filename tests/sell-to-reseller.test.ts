@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {embedded,one,rows} from '../lib/db'
-import {addTestStock,confirmPayment,customerOrder,savePoDefaults,saveProduct,sellToReseller,undoOrder} from '../lib/commerce'
+import {addTestStock,confirmPayment,customerOrder,savePoDefaults,saveProduct,sellToReseller,reserve,setResellerPrice,undoOrder} from '../lib/commerce'
 
 async function setup() {
   const db = await embedded()
@@ -73,4 +73,19 @@ test('Saved price and quantity limits belong to one seller and are enforced', as
   await save(admin, 1, null)
   await order(admin, 1)
   assert.equal((await one(db, 'select price from products where id=$1', [product.id]))!.price, 8000, 'the reseller buying price is not changed')
+})
+
+test('A preset price belongs to one reseller, applies when they buy, and can be reset', async () => {
+  const { db, admin, eva, product } = await setup()
+  const other = randomUUID()
+  await db.query("insert into profiles(id,name,email,role) values($1,'Other','o@test.local','RESELLER')", [other])
+  const set = (id: string, price: number | null) => db.tx((q) => setResellerPrice(q, { id, product: product.id, price }))
+  const paysFor = async (who: string) => Number((await db.tx((q) => reserve(q, who, { product: product.id, qty: 1, method: 'GCash', request: randomUUID() }))).order.total)
+  await set(eva, 7000)
+  await set(eva, 7200)
+  assert.equal(await paysFor(eva), 7200)
+  assert.equal(await paysFor(other), 8000)
+  await set(eva, null)
+  assert.equal(await paysFor(eva), 8000)
+  await assert.rejects(set(admin, 7000), /Reseller unavailable/)
 })

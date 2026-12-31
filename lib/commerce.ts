@@ -206,6 +206,14 @@ async function checkPoLimits(q:Query,owner:string,product:string,amount:number){
  check(!s?.min_qty||amount>=s.min_qty,`Your saved minimum for this item is ${s?.min_qty}.`)
  check(!s?.max_qty||amount<=s.max_qty,`Your saved maximum for this item is ${s?.max_qty}.`)
 }
+/** A reseller's preset price for one item; null goes back to the standard price. */
+export async function setResellerPrice(q:Query,input:unknown){
+ const d=z.object({id:z.uuid(),product:z.uuid(),price:money.min(100).nullable()}).parse(input)
+ check(await one(q,"select 1 from profiles where id=$1 and role='RESELLER'",[d.id]),'Reseller unavailable.',404)
+ if(d.price===null)await q.query('delete from reseller_pricing where product_id=$1 and owner_id=$2',[d.product,d.id])
+ else await q.query('insert into reseller_pricing values($1,$2,$3) on conflict(product_id,owner_id) do update set price=excluded.price',[d.product,d.id,d.price])
+ return {id:d.id}
+}
 /** Admin sells straight to a reseller: the units land in that reseller's stock at once, paid or still unpaid. */
 export async function sellToReseller(q:Query,admin:string,input:unknown){
  const d=z.object({request:z.uuid(),reseller:z.uuid(),product:z.uuid(),qty,price:money.min(100),method:z.enum(['Cash',...ADMIN_QR_METHODS]),paid:z.boolean()}).strict().parse(input)

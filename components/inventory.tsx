@@ -6,6 +6,7 @@ import {Dialog} from './ui/dialog'
 import {Button} from './ui/button'
 import {Form,Run,val,cents} from './forms'
 import {Metric} from './dashboard'
+import {ItemPrices} from './manage'
 import {CollapsibleGameGroups} from './collapsible-games'
 import {ItemGalleryDialog} from './gallery'
 import {detectStockCodeMode,parseRestockInput,parseStockCodes} from '@/lib/restock'
@@ -292,7 +293,7 @@ function ProductForm({p,d,label,submit}:{p?:Row,d:Ctx['d'],label:string,submit:(
 export function Inventory(ctx:Ctx){
  const {d,go,act}=ctx,admin=d.user.role==='ADMIN'
  const [search,S]=useState(''),[filter,F]=useState('Active'),[game,G]=useState('All games'),[cat,C]=useState('All categories'),[sub,Sub]=useState('All subtypes')
- const [edit,E]=useState<Row|null>(null),[instrProd,setInstrProd]=useState<Row|null>(null),[imp,I]=useState(false),[arch,A]=useState<Row|null>(null)
+ const [edit,E]=useState<Row|null>(null),[priceFor,setPriceFor]=useState<Row|null>(null),[instrProd,setInstrProd]=useState<Row|null>(null),[imp,I]=useState(false),[arch,A]=useState<Row|null>(null)
  if(!admin)return <ResellerInventory {...ctx}/>
  const instrMap=new Map<string,string>((d.instructions||[]).map((r:Row)=>[r.product_id,r.instructions||'']))
  const games=['All games',...new Set(d.products.map(p=>p.game))]
@@ -315,7 +316,7 @@ export function Inventory(ctx:Ctx){
   getAvailable={p=>Number(p.available||0)}
   getSubtypeKey={p=>`${p.category}::${p.subtype}`}
   emptyText="No matching products."
-  renderBody={group=><div className="tablewrap"><table><thead><tr>{['Category → Sub-type','Cost (Locked)','Selling price','Available','Reserved','Sold','Actions'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{group.items.map(p=><tr key={p.id}><td><div className="productcell"><ProductIcon name={p.name}/><span><b>{p.name}</b><small>{p.category} → {p.subtype}</small></span></div></td><td><span style={{display:'inline-flex',alignItems:'center',gap:5}}><Lock size={12} style={{color:'var(--muted)'}}/>{php(p.cost)}</span></td><td className="amount">{php(p.price)}</td><td className="amount">{p.available}</td><td>{p.reserved}</td><td>{p.sold}</td><td><div className="actions"><Button size="sm" onClick={()=>E(p)}><Pencil size={13}/>Edit price</Button><Button size="sm" onClick={()=>setInstrProd(p)}>Instructions</Button>{p.available>0&&!p.archived&&<Button size="sm" variant="default" onClick={()=>go('Customer PO#'+p.id)}>Sell</Button>}<button aria-label={p.archived?'Restore product':'Archive product'} className="iconbtn ghost" onClick={()=>A(p)}>{p.archived?<RotateCcw size={15}/>:<Archive size={15}/>}</button></div></td></tr>)}</tbody></table></div>}
+  renderBody={group=><div className="tablewrap"><table><thead><tr>{['Category → Sub-type','Cost (Locked)','Selling price','Available','Reserved','Sold','Actions'].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{group.items.map(p=><tr key={p.id}><td><div className="productcell"><ProductIcon name={p.name}/><span><b>{p.name}</b><small>{p.category} → {p.subtype}</small></span></div></td><td><span style={{display:'inline-flex',alignItems:'center',gap:5}}><Lock size={12} style={{color:'var(--muted)'}}/>{php(p.cost)}</span></td><td className="amount">{php(p.price)}</td><td className="amount">{p.available}</td><td>{p.reserved}</td><td>{p.sold}</td><td><div className="actions"><Button size="sm" onClick={()=>E(p)}><Pencil size={13}/>Edit price</Button><Button size="sm" onClick={()=>setPriceFor(p)}>Reseller prices</Button><Button size="sm" onClick={()=>setInstrProd(p)}>Instructions</Button>{p.available>0&&!p.archived&&<Button size="sm" variant="default" onClick={()=>go('Customer PO#'+p.id)}>Sell</Button>}<button aria-label={p.archived?'Restore product':'Archive product'} className="iconbtn ghost" onClick={()=>A(p)}>{p.archived?<RotateCcw size={15}/>:<Archive size={15}/>}</button></div></td></tr>)}</tbody></table></div>}
  />
  </section>
  {edit&&<Dialog title="Update selling price" close={()=>E(null)}>
@@ -331,6 +332,7 @@ export function Inventory(ctx:Ctx){
    </Field>
   </Form>
  </Dialog>}
+ {priceFor&&<Dialog title={'Reseller prices · '+priceFor.name} close={()=>setPriceFor(null)}><ItemPrices key={priceFor.id} p={priceFor} d={d} act={act}/></Dialog>}
  {instrProd&&<Dialog title={'Default instructions · '+instrProd.name} close={()=>setInstrProd(null)}>
   <p style={{marginBottom:12}}>Saved instructions auto-populate in your Customer PO Stage 1 &amp; Stage 3 Delivery Card.</p>
   <InstructionEditor key={instrProd.id} productId={instrProd.id} initial={instrMap.get(instrProd.id)||''} act={async(op,input,msg)=>{await act(op,input,msg);setInstrProd(null)}}/>

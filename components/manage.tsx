@@ -246,10 +246,10 @@ function TesterSection({r,d,act}:{r:Row,d:Ctx['d'],act:Ctx['act']}){
   </>}
  </>
 }
-function PriceRow({r,p,saved,act}:{r:Row,p:Row,saved?:number,act:Ctx['act']}){
+function PriceRow({r,p,saved,act,label}:{r:Row,p:Row,saved?:number,act:Ctx['act'],label?:string}){
  const [draft,setDraft]=useState(((saved??Number(p.price))/100).toFixed(2)),value=Math.round(Number(draft)*100),current=saved??Number(p.price)
- return <div className="pricerow"><span><b>{p.name}</b><small>{saved===undefined?'Standard price':'Saved price · standard is '+php(p.price,true)}</small></span>
-  <input type="number" min="1" step=".01" aria-label={'Price for '+p.name} value={draft} onChange={e=>setDraft(e.target.value)}/>
+ return <div className="pricerow"><span><b>{label||p.name}</b><small>{saved===undefined?'Standard price':'Saved price · standard is '+php(p.price,true)}</small></span>
+  <input type="number" min="1" step=".01" aria-label={'Price for '+(label||p.name)} value={draft} onChange={e=>setDraft(e.target.value)}/>
   <Run primary={value!==current} disabled={!(value>=100)||value===current} run={()=>act('pricing',{id:r.id,product:p.id,price:value},'Price saved for '+r.name)}>Save</Run>
   {saved!==undefined&&<Run run={async()=>{await act('pricing',{id:r.id,product:p.id,price:null},'Back to the standard price');setDraft((Number(p.price)/100).toFixed(2))}}>Reset</Run>}
  </div>
@@ -259,6 +259,14 @@ function PriceList({r,d,act}:{r:Row,d:Ctx['d'],act:Ctx['act']}){
  return <><h3>Preset prices</h3><p>What {r.name} pays per item, both when you deliver stock and when they buy it themselves.</p>
   {items.map(p=>{const v=d.pricing.find(v=>v.owner_id===r.id&&v.product_id===p.id);return <PriceRow key={p.id} r={r} p={p} saved={v?Number(v.price):undefined} act={act}/>})}
   {!items.length&&<p>{r.is_tester?'Add test stock first.':'Add a product first.'}</p>}
+ </>
+}
+/** The same preset prices seen from one item: every reseller who can buy it, with what they pay. */
+export function ItemPrices({p,d,act}:{p:Row,d:Ctx['d'],act:Ctx['act']}){
+ const list=d.resellers.filter(r=>!r.is_tester)
+ return <><p>Each reseller only sees their own price for this item. Anyone without a saved price sees the standard {php(p.price,true)}.</p>
+  {list.map(r=>{const v=d.pricing.find(v=>v.owner_id===r.id&&v.product_id===p.id);return <PriceRow key={r.id} r={r} p={p} label={r.name} saved={v?Number(v.price):undefined} act={act}/>})}
+  {!list.length&&<p>No registered resellers yet.</p>}
  </>
 }
 export function Resellers(ctx:Ctx){const {d,act}=ctx,[search,S]=useState(''),[id,I]=useState('');const list=d.resellers.map(r=>({...r,spend:d.orders.filter(o=>o.owner_id===r.id&&o.delivered).reduce((n,o)=>n+o.net_revenue,0)} as Row)).sort((a,b)=>b.spend-a.spend),r=list.find(v=>v.id===id)

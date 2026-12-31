@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {embedded,one,rows} from '../lib/db'
 import {addTestStock,confirmPayment,customerOrder,savePoDefaults,saveProduct,sellToReseller,reserve,setResellerPrice,undoOrder} from '../lib/commerce'
+import {snapshot} from '../lib/snapshot'
 
 async function setup() {
   const db = await embedded()
@@ -88,4 +89,22 @@ test('A preset price belongs to one reseller, applies when they buy, and can be 
   await set(eva, null)
   assert.equal(await paysFor(eva), 8000)
   await assert.rejects(set(admin, 7000), /Reseller unavailable/)
+})
+
+test('Each reseller sees only their own price for an item', async () => {
+  const { db, admin, eva, product } = await setup()
+  ;(globalThis as any).stockpulse = Promise.resolve(db)
+  const [bea, cara] = [randomUUID(), randomUUID()]
+  await db.query("insert into profiles(id,name,email,role) values($1,'Bea','b@test.local','RESELLER'),($2,'Cara','c@test.local','RESELLER')", [bea, cara])
+  await db.tx((q) => setResellerPrice(q, { id: eva, product: product.id, price: 7000 }))
+  await db.tx((q) => setResellerPrice(q, { id: bea, product: product.id, price: 9000 }))
+  const view = async (id: string) => snapshot(await one(db, 'select * from profiles where id=$1', [id]))
+  for (const [who, price] of [[eva, 7000], [bea, 9000], [cara, 8000]] as const) {
+    const seen = await view(who)
+    assert.deepEqual(seen.products.map((p: any) => p.price), [price])
+    assert.deepEqual(seen.pricing, [], 'other resellers\' prices are never sent')
+  }
+  const a = await view(admin)
+  assert.equal(a.products[0].price, 8000)
+  assert.equal(a.pricing.length, 2)
 })

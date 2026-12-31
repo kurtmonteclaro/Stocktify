@@ -1,6 +1,7 @@
 import {z} from 'zod'
 import {auth,failure,origin,rate} from '@/lib/auth'
 import {check,database} from '@/lib/db'
+import {setAccountRole} from '@/lib/commerce'
 import {roleHome,validatePublicSignupRole} from '@/lib/rbac'
 
 const signupSchema = z.object({
@@ -53,12 +54,8 @@ export async function POST(req: Request) {
     check(!error, error?.message || 'Unable to create account.', 400)
 
     if (data.user?.id) {
-      const db = await database()
-      await db.query(
-        `update profiles set role = $2, role_confirmed = true, store_name = $3, payment_qr_url = $4
-         where id = $1 and role <> 'ADMIN'`,
-        [data.user.id, role, storeName, paymentQrUrl],
-      )
+      const id = data.user.id
+      await (await database()).tx((q) => setAccountRole(q, id, role, storeName, paymentQrUrl))
     }
 
     return Response.json({

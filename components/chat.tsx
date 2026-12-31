@@ -1,16 +1,17 @@
 'use client'
 import {useEffect,useMemo,useRef,useState} from 'react'
-import {CheckCircle2,ExternalLink,MessageSquare,Paperclip,Plus,Search,Send,ShieldCheck,Trash2,UserPlus,Users,X} from 'lucide-react'
+import {CheckCircle2,ExternalLink,MessageSquare,PackagePlus,Paperclip,Plus,Search,Send,ShieldCheck,Trash2,UserPlus,Users,X} from 'lucide-react'
 import {Button} from './ui/button'
 import {Dialog} from './ui/dialog'
-import {type Ctx,type Row,Field,Status,date,isUnpaid,php,statusLabel} from './shared'
+import {type Ctx,type Row,Field,Status,date,isUnpaid,lastSeen,php,statusLabel} from './shared'
+import {SendStockDialog} from './send-stock'
 
 function dmRoomKey(a: string, b: string) {
   return 'dm:' + [a, b].sort().join(':')
 }
 
-export function ChatWidget(ctx: Ctx) {
-  const { d, act, openOrder, toast } = ctx
+export function ChatWidget(ctx: Ctx & { to: { id: string; n: number } }) {
+  const { d, act, openOrder, toast, go, to } = ctx
   const isAdmin = d.user.role === 'ADMIN'
   const isReseller = d.user.role === 'RESELLER'
   const isCustomer = d.user.role === 'CUSTOMER'
@@ -31,6 +32,7 @@ export function ChatWidget(ctx: Ctx) {
     return { type: 'dm', key: '', title: 'Select or search a user' }
   })
   const [draft, setDraft] = useState('')
+  const [sendingStock, setSendingStock] = useState(false)
   const [sending, setSending] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [approvingId, setApprovingId] = useState('')
@@ -74,8 +76,25 @@ export function ChatWidget(ctx: Ctx) {
     for (const p of [...savedPeers, ...extraPeers]) {
       if (!map.has(p.id)) map.set(p.id, p)
     }
-    return Array.from(map.values())
-  }, [savedPeers, extraPeers])
+    // Admin has every reseller in their own list with an online status.
+    return Array.from(map.values()).filter((p) => !isAdmin || p.role !== 'RESELLER')
+  }, [savedPeers, extraPeers, isAdmin])
+
+  // Only Admin is sent resellers and their online status; for everyone else this list is empty.
+  const resellers = useMemo(
+    () => d.resellers.filter((r) => r.approval === 'approved' && !r.suspended).sort((a, b) => Number(b.online) - Number(a.online)),
+    [d.resellers],
+  )
+  const onlineCount = resellers.filter((r) => r.online).length
+  const reseller = room.type === 'dm' ? resellers.find((r) => r.id === room.peer?.id) : undefined
+
+  useEffect(() => {
+    const peer = to.id && d.resellers.find((r) => r.id === to.id)
+    if (!peer) return
+    startDm(peer)
+    setOpen(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [to.n])
 
   const pendingPurchases = useMemo(
     () =>
@@ -269,6 +288,12 @@ export function ChatWidget(ctx: Ctx) {
         >
           <MessageSquare size={18} />
           <span>Chat</span>
+          {isAdmin && (
+            <small className="presence">
+              <i className={onlineCount ? 'on' : ''} />
+              {onlineCount} online
+            </small>
+          )}
           {unread > 0 && <em className="chat-badge">{unread > 99 ? '99+' : unread}</em>}
         </button>
       )}
@@ -347,8 +372,30 @@ export function ChatWidget(ctx: Ctx) {
               </button>
             ))}
 
-            <div className="chat-rail-cap">Direct messages</div>
+            {!isAdmin && <div className="chat-rail-cap">Direct messages</div>}
             <div className="chat-peer-list">
+              {isAdmin && (
+                <>
+                  <div className="chat-rail-cap">Resellers · {onlineCount} online</div>
+                  {resellers.map((r) => (
+                    <button
+                      type="button"
+                      key={r.id}
+                      title={lastSeen(r)}
+                      className={'chat-room-btn ' + (room.key === dmRoomKey(d.user.id, r.id) ? 'active' : '')}
+                      onClick={() => startDm(r)}
+                    >
+                      <em className="presence">
+                        <i className={r.online ? 'on' : ''} />
+                      </em>
+                      <span>{r.name}</span>
+                      <small>{r.online ? 'Online' : 'Offline'}</small>
+                    </button>
+                  ))}
+                  {!resellers.length && <small className="chat-empty-peer">No approved resellers yet</small>}
+                  {peers.length > 0 && <div className="chat-rail-cap">Direct messages</div>}
+                </>
+              )}
               {peers.map((peer) => {
                 const key = dmRoomKey(d.user.id, peer.id)
                 return (
@@ -364,7 +411,7 @@ export function ChatWidget(ctx: Ctx) {
                   </button>
                 )
               })}
-              {!peers.length && <small className="chat-empty-peer">Search a user above to start a DM</small>}
+              {!isAdmin && !peers.length && <small className="chat-empty-peer">Search a user above to start a DM</small>}
             </div>
           </aside>
 
@@ -372,8 +419,9 @@ export function ChatWidget(ctx: Ctx) {
             <header className="chat-head">
               <div>
                 <b>{room.title}</b>
-                <small>
-                  {room.type === 'group'
+                <small className={reseller ? 'presence' : ''}>
+                  {reseller && <i className={reseller.online ? 'on' : ''} />}
+                  {reseller ? lastSeen(reseller) : room.type === 'group'
                     ? 'Group chat'
                     : room.peer
                       ? `Direct message · ${room.peer.role === 'ADMIN' ? 'Admin' : room.peer.role === 'RESELLER' ? 'Reseller' : 'Customer'}`
@@ -381,6 +429,11 @@ export function ChatWidget(ctx: Ctx) {
                 </small>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {reseller && (
+                  <Button size="sm" variant="default" onClick={() => setSendingStock(true)}>
+                    <PackagePlus size={13} /> Send stock
+                  </Button>
+                )}
                 {isAdmin && activeGroup && (
                   <Button
                     size="sm"
@@ -455,6 +508,11 @@ export function ChatWidget(ctx: Ctx) {
                           <Button size="sm" onClick={() => openOrder(m.order_id)}>
                             <ExternalLink size={12} /> Details
                           </Button>
+                          {isReseller && orderStatus === 'Completed' && (
+                            <Button size="sm" onClick={() => { setOpen(false); go('Manage Inventory') }}>
+                              View in inventory
+                            </Button>
+                          )}
                         </div>
                       </div>
                     )}
@@ -536,6 +594,8 @@ export function ChatWidget(ctx: Ctx) {
           </div>
         </section>
       )}
+
+      {sendingStock && reseller && <SendStockDialog key={reseller.id} r={reseller} d={d} act={act} close={() => setSendingStock(false)} />}
 
       {isAdmin && creatingGroup && (
         <Dialog title="Create group chat" close={() => { setCreatingGroup(false); setGroupError('') }}>

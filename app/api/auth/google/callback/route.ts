@@ -2,7 +2,8 @@ import {randomUUID} from 'node:crypto'
 import {cookies} from 'next/headers'
 import {NextResponse} from 'next/server'
 import {database,one} from '@/lib/db'
-import {roleHome,type Role} from '@/lib/rbac'
+import {setAccountRole} from '@/lib/commerce'
+import {roleHome} from '@/lib/rbac'
 import {createSessionToken,isConfiguredAdminEmail,SESSION_COOKIE,sessionCookieOptions} from '@/lib/session'
 
 export async function GET(req: Request) {
@@ -59,13 +60,12 @@ export async function GET(req: Request) {
 
     if (!profile) {
       // Google OAuth NEVER creates an ADMIN account; only RESELLER or CUSTOMER
-      const initialRole: Role = savedRole === 'RESELLER' ? 'RESELLER' : 'CUSTOMER'
-      const confirmed = savedRole === 'RESELLER' || savedRole === 'CUSTOMER'
-      profile = await one(
-        db,
-        'insert into profiles(id, name, email, role, role_confirmed) values($1, $2, $3, $4, $5) returning *',
-        [randomUUID(), name, email, initialRole, confirmed],
-      )
+      const id = randomUUID()
+      profile = await db.tx(async (q) => {
+        await q.query("insert into profiles(id, name, email, role, role_confirmed) values($1, $2, $3, 'CUSTOMER', false)", [id, name, email])
+        if (savedRole === 'RESELLER' || savedRole === 'CUSTOMER') await setAccountRole(q, id, savedRole)
+        return one(q, 'select * from profiles where id = $1', [id])
+      })
     } else if (profile.role === 'ADMIN' && !isConfiguredAdminEmail(email)) {
       // Strictly enforce: non-whitelisted Google emails can never receive ADMIN
       profile = await one(

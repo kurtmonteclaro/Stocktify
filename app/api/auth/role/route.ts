@@ -2,6 +2,7 @@ import {cookies} from 'next/headers'
 import {z} from 'zod'
 import {actor,failure,origin} from '@/lib/auth'
 import {check,database} from '@/lib/db'
+import {setAccountRole} from '@/lib/commerce'
 import {roleHome,validatePublicSignupRole} from '@/lib/rbac'
 import {createSessionToken,SESSION_COOKIE,sessionCookieOptions} from '@/lib/session'
 
@@ -29,15 +30,7 @@ export async function POST(req: Request) {
     const parsed = roleSchema.parse(body)
 
     const db = await database()
-    await db.query(
-      `update profiles
-       set role = $2,
-           role_confirmed = true,
-           store_name = case when $2 = 'RESELLER' and $3 <> '' then $3 else store_name end,
-           payment_qr_url = case when $2 = 'RESELLER' and $4 <> '' then $4 else payment_qr_url end
-       where id = $1 and role <> 'ADMIN'`,
-      [user.id, role, parsed.storeName, parsed.paymentQrUrl],
-    )
+    await db.tx((q) => setAccountRole(q, user.id, role, parsed.storeName, parsed.paymentQrUrl))
 
     const store = await cookies()
     if (store.get(SESSION_COOKIE)?.value) {

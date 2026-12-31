@@ -3,7 +3,7 @@ import {parse} from 'csv-parse/sync'
 import {database,check,rows,one} from './db'
 import {assertRole} from './rbac'
 import {getPrivateFileUrl,privateFileExists} from './storage'
-import {addTestStock,setResellerPrice,savePoDefaults,sellToReseller,releaseUnpaid,confirmPayment,setTester,submitPayment,undoOrder,active,reserve,deliver,release,saveProduct,updateProductPrice,saveOrderNotes,customerOrder,customerStatus,releaseCustomerOrder,getDeliveryCard,shopOrder,shopOrderPay,shopOrderCancel,reportDefective,replaceDefective,refundDefective,updateDefectiveNotes,updateResellerStockItem,sendChatMessage,createChatGroup,addChatGroupMember,removeChatGroupMember,searchChatUsers,buySchema,money} from './commerce'
+import {approveReseller,declineReseller,sendStockInChat,checkApproved,addTestStock,setResellerPrice,savePoDefaults,sellToReseller,releaseUnpaid,confirmPayment,setTester,submitPayment,undoOrder,active,reserve,deliver,release,saveProduct,updateProductPrice,saveOrderNotes,customerOrder,customerStatus,releaseCustomerOrder,getDeliveryCard,shopOrder,shopOrderPay,shopOrderCancel,reportDefective,replaceDefective,refundDefective,updateDefectiveNotes,updateResellerStockItem,sendChatMessage,createChatGroup,addChatGroupMember,removeChatGroupMember,searchChatUsers,buySchema,money} from './commerce'
 import {createQR,gatewayKey} from './paymongo'
 import {syncSheet} from './sheets'
 const orderId=z.string().regex(/^SP-\d{8}-\d+$/),idSchema=z.object({id:orderId})
@@ -11,6 +11,7 @@ const text=z.string().trim().max(180)
 const fields=z.object({enabled:z.boolean(),gcash_name:text,gcash_number:text,gcash_qr:text,bank_name:text,bank_account:text,bank_number:text,bank_qr:text,instructions:z.string().max(2000)})
 function ownedFile(path:string,owner:string,kind:string){return new RegExp('^'+owner+'/'+kind+'/[a-f0-9-]{36}\\.(png|jpeg|webp)$').test(path)}
 export async function action(u:any,op:string,input:unknown){
+ checkApproved(u)
  const db=await database(),admin=u.role==='ADMIN'
  if(op==='buy'){
   assertRole(u,'RESELLER')
@@ -24,7 +25,7 @@ export async function action(u:any,op:string,input:unknown){
  if(['settings','saveQrChannel','deleteQrChannel'].includes(op)){assertRole(u,['ADMIN','RESELLER'])}
  return db.tx(async q=>{
   const audit=async(detail:string)=>{await q.query('insert into audit_logs(actor,action,detail) values($1,$2,$3)',[u.id,op,detail])}
-  if(['product','updatePrice','import','archive','suspend','preApprove','pricing','approve','reject','undoOrder','setTester','addTestStock','sellToReseller','replaceDefective','refundDefective','defectiveNotes','createChatGroup','addChatGroupMember','removeChatGroupMember'].includes(op)){assertRole(u,'ADMIN');await active(q,u.id,'ADMIN')}
+  if(['product','updatePrice','import','archive','suspend','preApprove','pricing','approve','reject','undoOrder','setTester','addTestStock','sellToReseller','sendStockInChat','approveReseller','declineReseller','replaceDefective','refundDefective','defectiveNotes','createChatGroup','addChatGroupMember','removeChatGroupMember'].includes(op)){assertRole(u,'ADMIN');await active(q,u.id,'ADMIN')}
   if(['proof','codes','saveResellerSellPrice','reportDefective','updateResellerStockItem','saveGalleryImage','deleteGalleryImage','galleryImageUrl'].includes(op))assertRole(u,'RESELLER')
   if(['shopOrder','shopPay','shopCancel','resellerQr'].includes(op))assertRole(u,'CUSTOMER')
   if(['payment','qr','cancel','saveQrChannel','deleteQrChannel','customer','savePoDefaults','customerStatus','releaseCustomerOrder','releaseUnpaid','deliveryCard','saveInstructions','orderNotes','saveMessagePreset','deleteMessagePreset'].includes(op))assertRole(u,['ADMIN','RESELLER'])
@@ -54,6 +55,9 @@ export async function action(u:any,op:string,input:unknown){
    case 'customer':return customerOrder(q,u.id,input)
    case 'savePoDefaults':return savePoDefaults(q,u.id,input)
    case 'sellToReseller':{const r=await sellToReseller(q,u.id,input);await audit(r.id);return r}
+   case 'sendStockInChat':{const r=await sendStockInChat(q,u.id,input);await audit(r.id);return r}
+   case 'approveReseller':{const r=await approveReseller(q,input);await audit(r.id);return r}
+   case 'declineReseller':{const r=await declineReseller(q,input);await audit(r.id);return r}
    case 'orderNotes':return saveOrderNotes(q,u.id,input)
    case 'chatSend':return sendChatMessage(q,u.id,input)
    case 'createChatGroup':return createChatGroup(q,u.id,input)
@@ -191,7 +195,7 @@ export async function action(u:any,op:string,input:unknown){
     }
     return {}
    }
-   case 'seen':await q.query('update notifications set seen=true where owner_id=$1 and not seen',[u.id]);return {}
+   case 'seen':{const d=z.object({id:z.uuid().optional()}).parse(input);await q.query('update notifications set seen=true where owner_id=$1 and not seen and ($2::uuid is null or id=$2)',[u.id,d.id||null]);return {}}
    case 'codes':{const d=z.object({id:z.uuid().optional(),order:orderId.optional()}).parse(input)
     return {items:await rows(q,`select p.name,i.secret,r.state from reseller_inventory r join inventory_items i on i.id=r.item_id join products p on p.id=i.product_id where r.owner_id=$1 and ($2::uuid is null or p.id=$2) and ($3::text is null or r.customer_order=$3) order by p.name`,[u.id,d.id||null,d.order||null])}}
    case 'payment':{const {id}=idSchema.parse(input);const p=await one(q,'select p.qr,p.proof,o.recipient,o.method from payments p join purchase_orders o on o.id=p.order_id where o.id=$1 and (o.owner_id=$2 or $3)',[id,u.id,admin]);check(p,'Order unavailable.',404)

@@ -4046,3 +4046,25 @@ html.dark .stepper > span.done b {
   border-color: var(--accent);
   color: var(--accent);
 }
+
+/* Admin-only reseller online status. */
+.presence {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.presence i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted-soft);
+  flex-shrink: 0;
+}
+
+.presence i.on {
+  background: var(--good);
+}

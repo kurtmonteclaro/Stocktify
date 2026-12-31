@@ -14,8 +14,42 @@ export async function notify(q:Query,id:string|null,title:string,body:string){
 }
 export async function active(q:Query,id:string,role:string){
  const user=await one(q,'select * from profiles where id=$1 for no key update',[id])
- check(user&&user.role===role,'Access denied.',403);check(!user.suspended,'This account is suspended.',403)
+ check(user&&user.role===role,'Access denied.',403);check(!user.suspended,'This account is suspended.',403);checkApproved(user)
  return user
+}
+export const isApproved=(user:any)=>user.role!=='RESELLER'||user.approval==='approved'
+export function checkApproved(user:any){check(isApproved(user),'This reseller account is not approved yet.',403)}
+/** The only place outside the sign-up trigger that turns an account into a reseller. New resellers wait for Admin. */
+export async function setAccountRole(q:Query,id:string,role:'RESELLER'|'CUSTOMER',store='',paymentQr=''){
+ const p=await one(q,'select * from profiles where id=$1 for update',[id])
+ if(!p||p.role==='ADMIN')return
+ const already=p.role==='RESELLER'&&p.role_confirmed!==false
+ const approval=role!=='RESELLER'||already||p.approval==='declined'?p.approval:'pending'
+ await q.query("update profiles set role=$2,role_confirmed=true,approval=$3,store_name=case when $2='RESELLER' and $4<>'' then $4 else store_name end,payment_qr_url=case when $2='RESELLER' and $5<>'' then $5 else payment_qr_url end where id=$1",[id,role,approval,store,paymentQr])
+ if(approval==='pending'&&p.approval!=='pending')await notify(q,null,'New reseller registration',p.email)
+}
+/** Accepts a reseller and saves their prices in one step, so they never see a price Admin did not mean. */
+export async function approveReseller(q:Query,input:unknown){
+ const d=z.object({id:z.uuid(),prices:z.array(z.object({product:z.uuid(),price:money.min(100).nullable()})).max(500)}).strict().parse(input)
+ const r=await one(q,"update profiles set approval='approved' where id=$1 and role='RESELLER' and approval<>'approved' returning id,name,email",[d.id])
+ check(r,'This reseller was already approved, or the account is unavailable.',409)
+ for(const p of d.prices)await setResellerPrice(q,{id:r.id,...p})
+ await notify(q,r.id,'Reseller account approved','You can now buy stock and message the admin.')
+ await notify(q,null,'Reseller approved',`${r.name} · ${r.email}`)
+ return {id:r.id}
+}
+export async function declineReseller(q:Query,input:unknown){
+ const {id}=z.object({id:z.uuid()}).strict().parse(input)
+ check(await one(q,"update profiles set approval='declined' where id=$1 and role='RESELLER' and approval='pending' returning id",[id]),'This request was already answered.',409)
+ return {id}
+}
+/** Sells to a reseller and posts the order in their direct messages. */
+export async function sendStockInChat(q:Query,admin:string,input:unknown){
+ const {id}=await sellToReseller(q,admin,input)
+ if(await one(q,'select 1 from chat_messages where order_id=$1 and sender_id=$2',[id,admin]))return {id}
+ const o=await one(q,'select o.owner_id,i.qty,i.product_name from purchase_orders o join purchase_order_items i on i.order_id=o.id where o.id=$1',[id])
+ await sendChatMessage(q,admin,{roomType:'dm',recipientId:o.owner_id,body:`Sent you ${o.qty} × ${o.product_name}`,orderId:id})
+ return {id}
 }
 export async function reserve(q:Query,owner:string,input:unknown){
  const d=buySchema.parse(input);const buyer=await active(q,owner,'RESELLER')
@@ -182,6 +216,7 @@ export async function activeSeller(q:Query,id:string){
  const user=await one(q,'select * from profiles where id=$1 for no key update',[id])
  check(user&&(user.role==='ADMIN'||user.role==='RESELLER'),'Access denied.',403)
  check(!user.suspended,'This account is suspended.',403)
+ checkApproved(user)
  return user
 }
 export const orderNotesSchema=z.object({id:z.string().regex(/^SP-\d{8}-\d+$/),kind:z.enum(['Purchase','Customer']),notes:z.string().trim().max(2000)}).strict()
@@ -408,7 +443,7 @@ export async function saveProduct(q:Query,input:unknown){
  if(finalQty){
  if(raw.length)await q.query('insert into inventory_items(product_id,secret,cost) select $1,code,$2 from unnest($3::text[]) code',[p.id,d.cost,raw])
  else await q.query('insert into inventory_items(product_id,cost) select $1,$2 from generate_series(1,$3::int)',[p.id,d.cost,finalQty])
- await q.query("insert into notifications(owner_id,title,body) select id,'New stock available',$1 from profiles where role='RESELLER' and not suspended",[d.name])
+ await q.query("insert into notifications(owner_id,title,body) select id,'New stock available',$1 from profiles where role='RESELLER' and not suspended and approval='approved'",[d.name])
  }
  return p
 }
@@ -523,6 +558,7 @@ export async function activeUser(q:Query,id:string){
  const user=await one(q,'select * from profiles where id=$1 for no key update',[id])
  check(user&&['ADMIN','RESELLER','CUSTOMER'].includes(user.role),'Access denied.',403)
  check(!user.suspended,'This account is suspended.',403)
+ checkApproved(user)
  return user
 }
 export const chatSendSchema=z.object({
@@ -604,7 +640,7 @@ export async function searchChatUsers(q:Query,userId:string,rawQuery:string){
  const pattern=`%${term}%`
  return rows(q,`select id,name,role,coalesce(nullif(store_name,''),name) display_name,email
   from profiles
-  where not suspended and id<>$1
+  where not suspended and id<>$1 and (role<>'RESELLER' or approval='approved')
    and (name ilike $2 or coalesce(store_name,'') ilike $2 or email ilike $2)
   order by case when role='ADMIN' then 0 when role='RESELLER' then 1 else 2 end, name
   limit 12`,[userId,pattern])

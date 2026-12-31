@@ -1,10 +1,11 @@
 import {z} from 'zod'
 import {actor,origin,rate,failure} from '@/lib/auth'
 import {check} from '@/lib/db'
+import {checkApproved} from '@/lib/commerce'
 import {getPrivateFileUrl,uploadPrivateFile} from '@/lib/storage'
 
 export async function POST(req:Request){try{
- origin(req);const u=await actor();await rate(u.id+'upload',12)
+ origin(req);const u=await actor();checkApproved(u);await rate(u.id+'upload',12)
  check(Number(req.headers.get('content-length')||0)<=4500000,'Image must be smaller than 4 MB.')
  const data=await req.formData(),file=data.get('file'),kind=z.enum(['qr','proof','gallery']).parse(data.get('kind'))
  check(file instanceof File&&file.size>0&&file.size<=4000000,'Choose an image under 4 MB.')

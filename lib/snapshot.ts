@@ -1,9 +1,13 @@
 import {database,rows,one} from './db'
-import {expire,testToolsEnabled} from './commerce'
+import {checkApproved,expire,testToolsEnabled} from './commerce'
 
+/** Pages refresh every 8 to 12 seconds while on screen, so this long without one means the reseller has left. */
+const ONLINE="interval '40 seconds'"
 export async function snapshot(u:any){
+ checkApproved(u)
  const db=await database(),admin=u.role==='ADMIN',customer=u.role==='CUSTOMER'
  await db.tx(expire)
+ await db.query("update profiles set last_seen_at=now() where id=$1 and (last_seen_at is null or last_seen_at<now()-interval '10 seconds')",[u.id])
 
  if(customer){
   const [shopListings,orders,notifications,chatGroups,chatPeers,chatMessages]=await Promise.all([
@@ -71,7 +75,7 @@ export async function snapshot(u:any){
    where ${u.is_tester?'p.test_only':'not p.test_only'} and ${admin?'true':'not p.archived'} group by p.id,g.name,c.name,s.name,r.price having ${admin?'true':"count(i.id) filter(where state='Available')>0"} order by p.name`,[u.id]),
   rows(db,`select o.id,o.owner_id,f.name buyer,o.total::float8 total,o.method,o.status,o.notes,o.expires_at,o.created_at,i.qty,i.price,i.product_id,i.product_name,0 discount,t.revenue::float8 net_revenue,pr.test_only test,t.id is not null${admin?' and not pr.test_only':''} delivered,p.status payment_status,coalesce(p.reference,p.provider_id) reference,p.paid_at,p.proof is not null has_proof,${admin?'i.cost::float8':'o.total::float8'} cost,'Purchase' kind from purchase_orders o join purchase_order_items i on i.order_id=o.id join payments p on p.order_id=o.id join profiles f on f.id=o.owner_id join products pr on pr.id=i.product_id left join transactions t on t.purchase_id=o.id ${admin?'':'where o.owner_id=$1'} order by o.created_at desc`,admin?[]:[u.id]),
   rows(db,`select o.*,o.total::float8 total,i.product_name,i.product_id,i.price,i.qty,i.cost::float8 cost,'Customer' kind,case when status in ('Paid','Delivering','Completed') then 'Paid' else status end payment_status from customer_orders o join customer_order_items i on i.order_id=o.id where o.owner_id=$1 order by created_at desc`,[u.id]),
-  admin?rows(db,"select id,name,email,store_name,created_at,suspended,pre_approved,is_tester from profiles where role='RESELLER' order by name"):[],
+  admin?rows(db,`select id,name,email,role,store_name,created_at,suspended,pre_approved,is_tester,approval,last_seen_at,coalesce(last_seen_at>now()-${ONLINE},false) online from profiles where role='RESELLER' order by name`):[],
   admin?[]:rows(db,`select r.item_id id,r.state,r.price,r.order_id,r.customer_order,r.notes,i.secret,i.product_id,p.name product_name,g.name game,c.name category,s.name subtype from reseller_inventory r join inventory_items i on i.id=r.item_id join products p on p.id=i.product_id join games g on g.id=p.game_id join categories c on c.id=p.category_id join subtypes s on s.id=p.subtype_id where r.owner_id=$1 order by g.name,c.name,s.name,p.name,i.created_at,i.id`,[u.id]),
   rows(db,'select * from notifications where owner_id=$1 order by created_at desc',[u.id]),
   one(db,'select * from payment_settings where owner_id=$1',[u.id]),

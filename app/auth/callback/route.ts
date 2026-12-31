@@ -2,6 +2,7 @@ import {cookies} from 'next/headers'
 import {NextResponse} from 'next/server'
 import {auth} from '@/lib/auth'
 import {database,one} from '@/lib/db'
+import {setAccountRole} from '@/lib/commerce'
 import {roleHome} from '@/lib/rbac'
 import {isConfiguredAdminEmail} from '@/lib/session'
 
@@ -30,10 +31,7 @@ export async function GET(req: Request) {
             return NextResponse.redirect(new URL('/onboarding', baseOrigin))
           }
           if (profile.role !== 'ADMIN' && (savedRole === 'RESELLER' || savedRole === 'CUSTOMER')) {
-            await db.query("update profiles set role = $2, role_confirmed = true where id = $1 and role <> 'ADMIN'", [
-              profile.id,
-              savedRole,
-            ])
+            await db.tx((q) => setAccountRole(q, profile.id, savedRole))
             return NextResponse.redirect(new URL(roleHome(savedRole), baseOrigin))
           }
           if (profile.role !== 'ADMIN' && profile.role_confirmed === false) {

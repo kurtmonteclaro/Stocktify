@@ -554,7 +554,7 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string }) {
   const [resellerId, setResellerId] = useState(directTo)
   const [paid, setPaid] = useState(false)
   const [directMethod, setDirectMethod] = useState('Cash')
-  const resellers = isAdmin ? (d.resellers || []).filter((r) => !r.suspended) : []
+  const resellers = isAdmin ? (d.resellers || []).filter((r) => !r.suspended && r.approval === 'approved') : []
   const buyer = toReseller ? resellers.find((r) => r.id === resellerId) : undefined
   const saleProducts = useMemo(
     () =>

@@ -1,12 +1,13 @@
 import {z} from 'zod'
 import {check,one,rows,type Query} from './db'
+import {facebookLink} from './facebook'
 import {detectStockCodeMode,parseStockCodes,parseSupplierAccount} from './restock'
 export const money=z.number().int().min(0).max(100000000)
 const qty=z.number().int().min(1).max(5000)
 const word=z.string().trim().min(1).max(120)
 export const ADMIN_QR_METHODS=['GCash','Maya','MariBank','Metrobank'] as const
 export const buySchema=z.object({product:z.uuid(),qty,method:z.enum(['QR Ph','Manual GCash','Manual Bank','GCash','Maya','MariBank','Metrobank']),request:z.uuid(),finalize:z.boolean().optional(),reference:z.string().trim().max(100).optional(),proof:z.string().trim().max(180).optional()}).strict()
-export const customerSchema=z.object({request:z.uuid(),product:z.uuid(),qty,price:money,discount:money,buyer:word,method:word,instructions:z.string().max(2000),notes:z.string().max(2000),vouchUrl:z.string().trim().max(500).optional().default(''),qrChannelId:z.uuid().nullable().optional(),stageFlow:z.boolean().optional().default(false)}).strict()
+export const customerSchema=z.object({request:z.uuid(),product:z.uuid(),qty,price:money,discount:money,buyer:word,method:word,instructions:z.string().max(2000),notes:z.string().max(2000),vouchUrl:z.string().trim().max(500).optional().default(''),buyerLink:z.string().trim().max(500).optional().default(''),qrChannelId:z.uuid().nullable().optional(),stageFlow:z.boolean().optional().default(false)}).strict()
 export const shopOrderSchema=z.object({request:z.uuid(),reseller:z.uuid(),product:z.uuid(),qty,method:z.enum(['GCash','Bank transfer','Cash']),notes:z.string().max(2000).optional().default('')}).strict()
 export const productSchema=z.object({id:z.uuid().optional(),name:word,game:word,category:word,subtype:word,description:z.string().max(2000),cost:money,price:money.min(100),threshold:z.number().int().min(0).max(100000),minUnits:z.number().int().min(1).max(5000).optional().default(1),maxUnits:z.number().int().min(1).max(5000).optional().default(5000),qty:z.number().int().min(0).max(5000),raw:z.string().max(1000000),formatCredentials:z.boolean().optional().default(false)}).strict()
 export async function notify(q:Query,id:string|null,title:string,body:string){
@@ -286,6 +287,24 @@ export async function sellToReseller(q:Query,admin:string,input:unknown){
  await deliver(q,order,null,d.paid)
  return {id:order.id}
 }
+function cleanBuyerLink(text:string){
+ if(!text)return ''
+ const link=facebookLink(text);check(link,'Paste a Facebook or Messenger link for the buyer.')
+ return link
+}
+/** The seller adds, changes or clears the buyer's Facebook link on their own order. */
+export async function saveBuyerLink(q:Query,owner:string,input:unknown){
+ const d=z.object({id:z.string().regex(/^SP-\d{8}-\d+$/),link:z.string().trim().max(500)}).strict().parse(input)
+ check(await one(q,'update customer_orders set buyer_link=$3 where id=$1 and owner_id=$2 returning id',[d.id,owner,cleanBuyerLink(d.link)]),'Order unavailable.',404)
+ return {id:d.id}
+}
+/** Admin's view of who resellers sold to. Codes and reseller profit are left out on purpose. */
+export async function buyerSheet(q:Query){
+ const [list,count]=[await rows(q,`select o.id,o.order_number,o.owner_id,coalesce(nullif(f.store_name,''),f.name) reseller,f.is_tester,o.buyer,o.buyer_link,o.created_at,o.method,o.status,o.released_at,o.total::float8 total,o.discount::float8 discount,i.product_name,i.qty,i.price,'Customer' kind
+  from customer_orders o join customer_order_items i on i.order_id=o.id join profiles f on f.id=o.owner_id where f.role='RESELLER' order by o.created_at desc,o.id desc limit 2000`),
+  await one(q,"select count(*)::int n from customer_orders o join profiles f on f.id=o.owner_id where f.role='RESELLER'")]
+ return {rows:list,total:count.n}
+}
 export async function customerOrder(q:Query,owner:string,input:unknown){
  const d=customerSchema.parse(input);const seller=await activeSeller(q,owner)
  const previous=await one(q,'select * from customer_orders where owner_id=$1 and request_id=$2',[owner,d.request]);if(previous)return previous
@@ -303,7 +322,7 @@ export async function customerOrder(q:Query,owner:string,input:unknown){
  }
  const vouchUrl=d.vouchUrl||seller.vouch_url||''
  const initialStatus=d.stageFlow?'Waiting for Payment':'Pending'
- const o=await one(q,'insert into customer_orders(owner_id,buyer,total,discount,method,instructions,notes,vouch_url,qr_channel_id,status,request_id) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning *',[owner,d.buyer,total,d.discount,d.method,instructions,d.notes,vouchUrl,d.qrChannelId||null,initialStatus,d.request])
+ const o=await one(q,'insert into customer_orders(owner_id,buyer,total,discount,method,instructions,notes,vouch_url,qr_channel_id,status,request_id,buyer_link) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning *',[owner,d.buyer,total,d.discount,d.method,instructions,d.notes,vouchUrl,d.qrChannelId||null,initialStatus,d.request,cleanBuyerLink(d.buyerLink)])
  await q.query('insert into customer_order_items values($1,$2,$3,$4,$5,$6)',[o.id,d.product,stock[0].name,d.qty,d.price,stock.reduce((n,r)=>n+Number(r.price),0)])
  if(isAdmin){
   await q.query("update inventory_items set state='Reserved',customer_order=$1 where id=any($2::uuid[])",[o.id,stock.map(r=>r.item_id)])

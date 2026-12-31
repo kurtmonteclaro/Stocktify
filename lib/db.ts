@@ -4,7 +4,7 @@ import {Pool,type PoolConfig} from 'pg'
 import type {PGlite} from '@electric-sql/pglite'
 export interface Query { query(sql:string,params?:any[]):Promise<{rows:Record<string,any>[]}> }
 export type Database = Query & {tx<T>(fn:(conn:Query)=>Promise<T>):Promise<T>; exec?(sql:string):Promise<unknown>; close?():Promise<void>}
-const SCHEMA_VERSION = 22
+const SCHEMA_VERSION = 23
 
 function buildPoolConfig(rawConnectionString: string): PoolConfig {
   const isLocal = /localhost|127\.0\.0\.1|\[::1\]/.test(rawConnectionString)
@@ -106,6 +106,9 @@ export async function ensureSchema(db: Database) {
   }
   if (!(await db.query("select 1 from information_schema.columns where table_schema='public' and table_name='profiles' and column_name='approval'")).rows.length) {
     await runSql(await readFile(join(process.cwd(), 'supabase/migrations/022_reseller_approval.sql'), 'utf8'))
+  }
+  if (!(await db.query("select 1 from information_schema.columns where table_schema='public' and table_name='customer_orders' and column_name='buyer_link'")).rows.length) {
+    await runSql(await readFile(join(process.cwd(), 'supabase/migrations/023_buyer_link.sql'), 'utf8'))
   }
 }
 

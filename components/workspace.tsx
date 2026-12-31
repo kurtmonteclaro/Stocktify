@@ -1,8 +1,9 @@
 'use client'
 import {useCallback,useEffect,useRef,useState} from 'react'
-import {AlertTriangle,ArrowLeftRight,BarChart3,Bell,Boxes,CalendarDays,Check,CheckCircle2,ChevronRight,ChevronsUpDown,ClipboardList,FilePlus2,LayoutDashboard,LogOut,Menu,PackagePlus,PanelLeft,Settings as Gear,ShieldCheck,ShoppingBag,Store,UsersRound,X} from 'lucide-react'
+import {AlertTriangle,ArrowLeftRight,BarChart3,Bell,Boxes,CalendarDays,Check,CheckCircle2,ChevronRight,ChevronsUpDown,ClipboardList,Contact,FilePlus2,LayoutDashboard,LogOut,Menu,PackagePlus,PanelLeft,Settings as Gear,ShieldCheck,ShoppingBag,Store,UsersRound,X} from 'lucide-react'
 import {type Data,type Ctx,type SaleDraft,Brand,Empty,date,isPendingSale,needsVerification} from './shared'
 import {Dashboard} from './dashboard'
+import {BuyerSheet} from './buyers'
 import {Inventory,Restock} from './inventory'
 import {CustomerPOFlow,OrderDetail,Orders} from './orders'
 import {BuyStockDialog} from './buy-stock'
@@ -19,7 +20,7 @@ import {LayoutBar,layout,useLayout} from './panels'
 import {Button} from './ui/button'
 import {ThemeToggle} from './theme'
 import {browser} from '@/lib/browser'
-const groups=[['Workspace',[['Restock',PackagePlus],['Inventory',Boxes],['Customer PO',FilePlus2],['Orders',ClipboardList],['Defective',AlertTriangle],['Dashboard',LayoutDashboard]]],['Management',[['Resellers',UsersRound],['Transactions',ArrowLeftRight],['Reports',BarChart3]]],['Preferences',[['Settings',Gear]]]] as const
+const groups=[['Workspace',[['Restock',PackagePlus],['Inventory',Boxes],['Customer PO',FilePlus2],['Orders',ClipboardList],['Defective',AlertTriangle],['Dashboard',LayoutDashboard]]],['Management',[['Resellers',UsersRound],['Buyers',Contact],['Transactions',ArrowLeftRight],['Reports',BarChart3]]],['Preferences',[['Settings',Gear]]]] as const
 const reseller=[['Workspace',[['Overview',LayoutDashboard],['Manage Inventory',Boxes],['Buy Stocks',ShoppingBag],['Purchase Order',FilePlus2],['Transactions',ArrowLeftRight]]],['Preferences',[['Settings',Gear]]]] as const
 const customerNav=[['Shop',[['Shop',ShoppingBag],['My Orders',ClipboardList]]],['Preferences',[['Settings',Gear]]]] as const
 const VIEW_ALIAS:Record<string,string>={Inventory:'Manage Inventory','Buy Stock':'Buy Stocks','Customer PO':'Purchase Order',Orders:'Transactions'}
@@ -65,7 +66,7 @@ export function Workspace({initial}:{initial:Data}){
   {pending>0&&view!=='Orders'&&<button type="button" onClick={()=>go('Orders')}><Bell size={14}/><b>{pending}</b> {pending===1?'payment':'payments'} to verify</button>}
   {pendingDefective>0&&view!=='Defective'&&<button type="button" onClick={()=>go('Defective')}><AlertTriangle size={14}/><b>{pendingDefective}</b> defective {pendingDefective===1?'report':'reports'}</button>}
  </div>}
- {view==='Overview'||view==='Buy Stocks'?<><ResellerHome {...ctx}/>{view==='Buy Stocks'&&<BuyStockDialog key={pid} {...ctx} selected={pid} close={()=>go('Overview')}/>}</>:view==='Shop'?<CustomerShop {...ctx}/>:view==='Dashboard'?<Dashboard {...ctx}/>:view==='Inventory'||view==='Manage Inventory'?<Inventory {...ctx}/>:view==='Restock'?<Restock key={pid} {...ctx} selected={pid}/>:view==='Defective'?<DefectiveLog {...ctx}/>:view==='Orders'||view==='My Orders'||view==='Transactions'?<Orders key={view} {...ctx} view={view}/>:view==='Resellers'?<Resellers {...ctx}/>:view==='Reports'?<Reports {...ctx}/>:view==='Settings'?<Settings {...ctx} showSheet={pid==='sheet'}/>:<CustomerPOFlow key={view+pid+saleRun} {...ctx} selected={pid} draft={draft}/>}
+ {view==='Overview'||view==='Buy Stocks'?<><ResellerHome {...ctx}/>{view==='Buy Stocks'&&<BuyStockDialog key={pid} {...ctx} selected={pid} close={()=>go('Overview')}/>}</>:view==='Shop'?<CustomerShop {...ctx}/>:view==='Dashboard'?<Dashboard {...ctx}/>:view==='Inventory'||view==='Manage Inventory'?<Inventory {...ctx}/>:view==='Restock'?<Restock key={pid} {...ctx} selected={pid}/>:view==='Defective'?<DefectiveLog {...ctx}/>:view==='Orders'||view==='My Orders'||view==='Transactions'?<Orders key={view} {...ctx} view={view}/>:view==='Resellers'?<Resellers {...ctx}/>:view==='Buyers'?<BuyerSheet key={pid} {...ctx} reseller={pid}/>:view==='Reports'?<Reports {...ctx}/>:view==='Settings'?<Settings {...ctx} showSheet={pid==='sheet'}/>:<CustomerPOFlow key={view+pid+saleRun} {...ctx} selected={pid} draft={draft}/>}
  <footer className="footer"><span>MK Gaming Supply</span><span>Asia/Manila <i/> PHP</span></footer></main></div>
  <nav className="bottomnav">{nav[0][1].map(([v,I])=><button className={view===v?'current':''} onClick={()=>go(v)} key={v}><I size={18}/>{v}</button>)}</nav>
  {notif&&<Dialog title="Notifications" close={()=>N(false)}><div className="notificationbar"><span>{unread} unread</span><Button size="sm" disabled={!unread} onClick={()=>act('seen',{},'Notifications marked as read').catch(e=>toast(e.message))}><Check size={13}/>Mark all read</Button></div>{d.notifications.length?d.notifications.map(n=>{const match=String(n.body||'').match(/SP-\d{8}-\d+/);const oid=match?.[0];return <div className="notificationrow" key={n.id}><span className={'ndot '+(n.seen?'read':'')}/><div><b>{n.title}</b><p>{n.body}</p><div style={{display:'flex',alignItems:'center',gap:10,marginTop:3}}><small>{date(n.created_at,true)}</small>{oid&&<button type="button" className="textlink" onClick={()=>{N(false);ctx.openOrder(oid)}}>Open {oid}</button>}</div></div></div>}):<Empty>No notifications yet.</Empty>}</Dialog>}

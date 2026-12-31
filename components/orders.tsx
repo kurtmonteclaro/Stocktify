@@ -8,6 +8,7 @@ import {Form,Run,val} from './forms'
 import {ItemGalleryDialog,copyImageToClipboard} from './gallery'
 import {type Ctx,type Row,type SaleDraft,Brand,Empty,Field,ProductIcon,SectionTitle,SearchBox,Status,csv,date,download,isUnpaid,needsVerification,php,receipt,statusLabel,upload,timestamp} from './shared'
 
+import {facebookLink} from '@/lib/facebook'
 import {formatCodes,parseAccount} from '@/lib/account-format'
 
 function formatDeliveryCopy(card: Row) {
@@ -570,6 +571,7 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string; draft?: SaleDraft
   const [paid, setPaid] = useState<boolean>(draft?.paid ?? false)
   const [directMethod, setDirectMethod] = useState<string>(draft?.directMethod ?? 'Cash')
   const [customerName, setCustomerName] = useState<string>(draft?.customerName ?? '')
+  const [buyerLink, setBuyerLink] = useState<string>(draft?.buyerLink ?? '')
   const resellers = isAdmin ? (d.resellers || []).filter((r) => !r.suspended && r.approval === 'approved') : []
   const buyer = toReseller ? resellers.find((r) => r.id === resellerId) : undefined
   const saleProducts = useMemo(
@@ -685,7 +687,7 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string; draft?: SaleDraft
       request,
       label: `${qty || 0} × ${p.name}`,
       total: netTotal,
-      form: { id: p.id, qty, price, priceTyped, discount, toReseller, resellerId, paid, directMethod, customerName, selectedChannelId, instructions, customMsg, vouchUrl, showExtras },
+      form: { id: p.id, qty, price, priceTyped, discount, toReseller, resellerId, paid, directMethod, customerName, buyerLink, selectedChannelId, instructions, customMsg, vouchUrl, showExtras },
     })
     setRequest(crypto.randomUUID())
     setPoModalOpen(false)
@@ -703,6 +705,7 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string; draft?: SaleDraft
     setPaid(false)
     setDirectMethod('Cash')
     setCustomerName('')
+    setBuyerLink('')
     setDiscount('0')
     setCustomMsg('')
     setPresetLabel('')
@@ -914,6 +917,7 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string; draft?: SaleDraft
                     setPoModalOpen(false)
                     return
                   }
+                  if (buyerLink.trim() && !facebookLink(buyerLink)) throw Error('Paste a Facebook or Messenger link for the buyer.')
                   const result = await act(
                     'customer',
                     {
@@ -927,6 +931,7 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string; draft?: SaleDraft
                       instructions,
                       notes: customMsg,
                       vouchUrl,
+                      buyerLink: buyerLink.trim(),
                       qrChannelId: selectedChannel?.id || null,
                       stageFlow: true,
                     },
@@ -953,6 +958,11 @@ export function CustomerPOFlow(ctx: Ctx & { selected?: string; draft?: SaleDraft
                 ) : (
                   <Field label="Customer name" wide>
                     <input name="buyer" required maxLength={120} placeholder="Buyer name or handle" value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
+                  </Field>
+                )}
+                {!toReseller && (
+                  <Field label={isAdmin ? 'Facebook link of buyer (optional)' : 'Facebook link of buyer (optional, your admin can see this)'} wide>
+                    <input name="buyerLink" maxLength={500} placeholder="facebook.com/…" value={buyerLink} onChange={(e) => setBuyerLink(e.target.value)} />
                   </Field>
                 )}
 
@@ -1397,6 +1407,7 @@ export function OrderDetail(ctx: Ctx & { o: Row; close: () => void }) {
       {[
         ['Product', o.product_name],
         ['Buyer', o.buyer],
+        ...(o.buyer_link ? [['Buyer Facebook', o.buyer_link]] : []),
         ['Quantity', o.qty],
         ['Unit price', php(o.price, true)],
         ['Discount', php(o.discount, true)],

@@ -1,6 +1,6 @@
 'use client'
 import {useMemo,useState} from 'react'
-import {Archive,ArrowDownToLine,ArrowRight,ArrowUpFromLine,Boxes,Copy,Eye,EyeOff,FileSpreadsheet,Image as ImageIcon,Layers3,Lock,Package,PackagePlus,Pencil,Plus,RotateCcw,TriangleAlert,Unlock,Wallet,ShoppingBag,TrendingUp,CircleDollarSign} from 'lucide-react'
+import {Archive,ArrowDownToLine,ArrowRight,ArrowUpFromLine,Boxes,Copy,Eye,EyeOff,FileSpreadsheet,Image as ImageIcon,Layers3,Lock,Package,PackagePlus,Pencil,Plus,RotateCcw,TriangleAlert,Unlock,Wallet,ShoppingBag,TrendingUp,CircleDollarSign,UsersRound} from 'lucide-react'
 import {type Ctx,type Row,Empty,Field,ProductIcon,SearchBox,SectionTitle,csv,download,orderNetTotal,orderProfit,php,Status} from './shared'
 import {Dialog} from './ui/dialog'
 import {Button} from './ui/button'
@@ -9,6 +9,7 @@ import {Metric} from './dashboard'
 import {ItemPrices} from './manage'
 import {CollapsibleGameGroups} from './collapsible-games'
 import {CollapsiblePanel,FilterBar} from './panels'
+import {MyBuyers} from './buyers'
 import {ItemGalleryDialog} from './gallery'
 import {detectStockCodeMode,parseRestockInput,parseStockCodes} from '@/lib/restock'
 import {formatCodes,parseAccount} from '@/lib/account-format'
@@ -349,7 +350,7 @@ function InstructionEditor({productId,initial,act}:{productId:string,initial:str
   </div>
  </div>
 }
-function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search,S]=useState(''),[state,set]=useState('Available'),[showStats,setShowStats]=useState(false),[moreId,setMoreId]=useState(''),[revealed,setRevealed]=useState<string[]>([]),[showNotepad,setShowNotepad]=useState(false),[sheet,setSheet]=useState<{id:string,name:string}|null>(null),[sheetMode,setSheetMode]=useState<'sheet'|'notepad'>('sheet'),[busyId,setBusyId]=useState(''),[noteDrafts,setNoteDrafts]=useState<Record<string,string>>({}),[openInstr,setOpenInstr]=useState<string>(''),[galleryTarget,setGalleryTarget]=useState<{id:string,name:string}|null>(null),[priceTarget,setPriceTarget]=useState<{id:string,name:string,avgCost:number,sellPrice:number|null}|null>(null),[draftSellPrice,setDraftSellPrice]=useState('')
+function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search,S]=useState(''),[state,set]=useState('Available'),[showStats,setShowStats]=useState(false),[showBuyers,setShowBuyers]=useState(false),[moreId,setMoreId]=useState(''),[revealed,setRevealed]=useState<string[]>([]),[showNotepad,setShowNotepad]=useState(false),[sheet,setSheet]=useState<{id:string,name:string}|null>(null),[sheetMode,setSheetMode]=useState<'sheet'|'notepad'>('sheet'),[busyId,setBusyId]=useState(''),[noteDrafts,setNoteDrafts]=useState<Record<string,string>>({}),[openInstr,setOpenInstr]=useState<string>(''),[galleryTarget,setGalleryTarget]=useState<{id:string,name:string}|null>(null),[priceTarget,setPriceTarget]=useState<{id:string,name:string,avgCost:number,sellPrice:number|null}|null>(null),[draftSellPrice,setDraftSellPrice]=useState('')
  const purchases=d.orders.filter(o=>o.kind==='Purchase'&&o.delivered),sales=d.orders.filter(o=>o.kind==='Customer'&&['Delivering','Completed'].includes(o.status)),pending=d.orders.filter(o=>o.kind==='Customer'&&['Pending','Waiting for Payment','Paid'].includes(o.status))
  const availableStock=d.stock.filter(s=>s.state==='Available')
  const instrMap=new Map<string,string>((d.instructions||[]).map((r:Row)=>[r.product_id,r.instructions||'']))
@@ -381,7 +382,7 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search
  }
 
  const metrics=[['Expected profit',php(pending.reduce((n,o)=>n+orderProfit(o),0),true),CircleDollarSign,'From open customer orders'],['Total purchases',php(purchases.reduce((n,o)=>n+o.net_revenue,0)),ShoppingBag,'All time'],['Total sales',php(sales.reduce((n,o)=>n+orderNetTotal(o),0),true),Wallet,'All time'],['Actual profit',php(sales.reduce((n,o)=>n+orderProfit(o),0),true),TrendingUp,'All time']] as const
- return <><SectionTitle title="My inventory" subtitle="Your available stock, grouped by game."><Button aria-expanded={showStats} onClick={()=>setShowStats(v=>!v)}><TrendingUp size={15}/>{showStats?'Hide analytics':'Analytics'}</Button><Button disabled={!d.stock.length} onClick={()=>openSheet('','All stock')}><FileSpreadsheet size={15}/>All codes</Button><Button variant="default" onClick={()=>go('Buy Stock')}><ShoppingBag size={15}/>Buy stock</Button></SectionTitle>
+ return <><SectionTitle title="My inventory" subtitle="Your available stock, grouped by game."><Button onClick={()=>setShowBuyers(true)}><UsersRound size={15}/>Buyers</Button><Button aria-expanded={showStats} onClick={()=>setShowStats(v=>!v)}><TrendingUp size={15}/>{showStats?'Hide analytics':'Analytics'}</Button><Button disabled={!d.stock.length} onClick={()=>openSheet('','All stock')}><FileSpreadsheet size={15}/>All codes</Button><Button variant="default" onClick={()=>go('Buy Stock')}><ShoppingBag size={15}/>Buy stock</Button></SectionTitle>
  {showStats&&<div className="metrics">{metrics.map(([l,v,icon,foot],k)=><Metric key={l} label={l} value={v} foot={foot} icon={icon} color={['var(--accent)','var(--muted)','var(--text-secondary)','var(--good)'][k]} index={k} values={[]}/>)}</div>}
  <section className="panel">
   <CollapsibleGameGroups
@@ -451,6 +452,7 @@ function ResellerInventory(ctx:Ctx){const {d,go,act,openOrder,toast}=ctx,[search
    </div>
   </Form>
  </Dialog>}
+ {showBuyers&&<Dialog wide title="My buyers" close={()=>setShowBuyers(false)}><MyBuyers {...ctx}/></Dialog>}
  {sheet&&<Dialog wide title={'Codes · '+sheet.name} close={()=>setSheet(null)}>
   <p>Is something wrong with a code? Change its status and the admin is told right away.</p>
   <div className="actionbar" style={{marginBottom:12}}>

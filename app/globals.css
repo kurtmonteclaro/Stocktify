@@ -4555,3 +4555,42 @@ html.dark .stepper > span.done b {
     margin-bottom: 46px;
   }
 }
+
+/* Buyers and their Facebook links */
+.buyerlink {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 240px;
+}
+
+.buyerlink span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.buyerlink svg {
+  flex-shrink: 0;
+}
+
+.linkform {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.linkform input {
+  flex: 1 1 150px;
+  min-width: 150px;
+  padding: 6px 9px;
+}
+
+.linkform .formerror {
+  flex-basis: 100%;
+}
+
+.sheet td,
+.sheet th {
+  border-right: 1px solid var(--border-subtle);
+}

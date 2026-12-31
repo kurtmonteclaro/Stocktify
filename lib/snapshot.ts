@@ -31,7 +31,7 @@ export async function snapshot(u:any){
     group by r.owner_id, f.store_name, f.name, f.payment_qr_url, p.id, g.name, c.name, ri.sell_price, ps.enabled, ps.gcash_name, ps.gcash_number, ps.gcash_qr, ps.bank_name, ps.bank_account, ps.bank_number, ps.bank_qr, ps.instructions
     having count(r.item_id)>0
     order by p.name, reseller_name`),
-   rows(db,`select o.*, o.total::float8 total, o.owner_id reseller_id, coalesce(nullif(f.store_name,''),f.name) seller_name,
+   rows(db,`select o.*, '' buyer_link, o.total::float8 total, o.owner_id reseller_id, coalesce(nullif(f.store_name,''),f.name) seller_name,
     i.product_name, i.product_id, i.price, i.qty, 'Shop' kind,
     case when o.status in ('Paid','Completed') then 'Paid' else o.status end payment_status,
     coalesce(ps.gcash_name,'') gcash_name, coalesce(ps.gcash_number,'') gcash_number, coalesce(ps.gcash_qr,'')<>'' has_gcash_qr,

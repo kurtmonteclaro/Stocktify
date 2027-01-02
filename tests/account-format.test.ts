@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {formatCodes,parseAccount} from '../lib/account-format'
+import {stockArrivals} from '../lib/stock-arrivals'
 import {parseStockCodes} from '../lib/restock'
 import {embedded,rows} from '../lib/db'
 import {saveProduct} from '../lib/commerce'
@@ -78,4 +79,28 @@ test('pasted supplier text is saved clean, and an account already saved uncleane
   assert.equal(saved.length, 2)
   await db.query('insert into inventory_items(product_id,secret,cost) values($1,$2,100)', [p.id, 'Twitch☑️Логин(login) : old☑️ Пароль(password): Pass333☑️'])
   await assert.rejects(save(supplierText('old','Pass333'), true), /already in your inventory/)
+})
+
+// Same layout as the saved COTA box stock, with made-up values.
+test('COTA box accounts are numbered with username and password', () => {
+  const cota = (u: string, p: string) => `✅️Twitch : account✅️${u}✅️Password✅️${p}`
+  assert.deepEqual(parseAccount(cota('sample_user','SamplePw12')), {username:'sample_user',password:'SamplePw12'})
+  assert.equal(
+    formatCodes([cota('sample_user','SamplePw12'), cota('second','Other:34')], 'POE2- Twitch Drop -2x COTA Mystery Box'),
+    'Account #1\nusername: sample_user\npassword: SamplePw12\n\nAccount #2\nusername: second\npassword: Other:34')
+  assert.equal(formatCodes(['not an account'], 'COTA'), 'Account #1\nnot an account')
+  assert.equal(formatCodes(['a1 : b1'], 'Another item'), 'Username: a1\nPassword: b1')
+})
+
+test('stock window lists unread stock from the admin only while it is still with the reseller', () => {
+  const now = Date.now(), at = new Date(now - 60000).toISOString()
+  const n = (id: string, title: string, body: string, more = {}) => ({id,title,body,seen:false,created_at:at,...more})
+  const orders = [1,2].map(i => ({id:'SP-20270101-000'+i,kind:'Purchase',status:i===1?'Completed':'Cancelled'}))
+  const paid = 'Payment successful · stock delivered', unpaid = 'Stock delivered · payment awaiting confirmation'
+  const ids = stockArrivals([
+    n('paid',paid,'SP-20270101-0001'), n('unpaid',unpaid,'SP-20270101-0001'), n('replaced','Defective item replaced','SP-20270101-0001 · 1× X'),
+    n('read',paid,'SP-20270101-0001',{seen:true}), n('cancelled',paid,'SP-20270101-0002'), n('other','Payment confirmed by Admin','SP-20270101-0001'),
+    n('old',paid,'SP-20270101-0001',{created_at:new Date(now-4*86400000).toISOString()}),
+  ], orders, now).map(a => a.id)
+  assert.deepEqual(ids, ['paid','unpaid','replaced'])
 })

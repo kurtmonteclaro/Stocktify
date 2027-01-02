@@ -13,7 +13,7 @@ import {formatCodes,parseAccount} from '@/lib/account-format'
 
 function formatDeliveryCopy(card: Row) {
   const codes: string[] = Array.isArray(card.codes) ? card.codes : []
-  const codeText = codes.some(parseAccount) ? formatCodes(codes) : `Code: ${codes.join('\n') || '—'}`
+  const codeText = codes.some(parseAccount) ? formatCodes(codes, card.product_name) : `Code: ${codes.join('\n') || '—'}`
   const parts = [
     `Item: ${card.product_name || '—'}`,
     codeText,
@@ -47,7 +47,7 @@ export function DeliveryCard({ card, toast }: { card: Row; toast: (m: string) =>
       </div>
       <div className="deliveryrow">
         <span className="deliverylabel">{codes.some(parseAccount) ? 'Account:' : 'Code:'}</span>
-        <pre className="deliverycode">{codes.length ? formatCodes(codes) : '—'}</pre>
+        <pre className="deliverycode">{codes.length ? formatCodes(codes, card.product_name) : '—'}</pre>
       </div>
       <div className="deliveryrow">
         <span className="deliverylabel">Instructions:</span>

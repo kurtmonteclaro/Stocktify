@@ -4594,3 +4594,136 @@ html.dark .stepper > span.done b {
 .sheet th {
   border-right: 1px solid var(--border-subtle);
 }
+
+/* New stock from the admin: slides up from the bottom for resellers */
+.stockslide {
+  position: fixed;
+  z-index: 57;
+  bottom: 0;
+  left: calc(50% + 112px);
+  width: 370px;
+  margin-left: -185px;
+  border: 2px solid var(--accent);
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  background: var(--surface);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+}
+
+.stockslide[data-open="false"] {
+  width: 270px;
+  margin-left: -135px;
+}
+
+[data-rail="on"] .stockslide {
+  left: calc(50% + 29px);
+}
+
+.stockslide-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 0;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.stockslide-head:focus-visible {
+  outline: 2px solid var(--accent-fg);
+  outline-offset: -5px;
+}
+
+.stockslide-head b {
+  flex: 1;
+  color: inherit;
+}
+
+.stockslide-head em {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--accent-fg);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.stockslide-body {
+  padding: 4px 14px 14px;
+}
+
+.stockslide ul {
+  max-height: 190px;
+  margin: 0 0 12px;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.stockslide li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 13px;
+}
+
+.stockslide li b,
+.stockslide li small {
+  display: block;
+}
+
+.stockslide li > :last-child:not(:first-child) {
+  flex-shrink: 0;
+}
+
+/* Short messages move to the top so they never cover the window. */
+.shell:has(.stockslide) .toast {
+  top: 68px;
+  bottom: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stockslide {
+    animation: stockslide-up 0.32s ease-out;
+  }
+  @keyframes stockslide-up {
+    from {
+      transform: translateY(100%);
+    }
+  }
+}
+
+/* Less room: the other bottom buttons sit above the minimized tab, and wait while the window is open. */
+@media (max-width: 1280px) {
+  .shell:has(.stockslide[data-open="false"]) :is(.pendingtabs, .chat-launcher) {
+    margin-bottom: 44px;
+  }
+  .shell:has(.stockslide[data-open="true"]) :is(.pendingtabs, .chat-launcher) {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .stockslide,
+  .stockslide[data-open="false"],
+  [data-rail="on"] .stockslide {
+    left: 8px;
+    right: 8px;
+    bottom: 62px;
+    width: auto;
+    margin: 0 auto;
+    max-width: 420px;
+    border-bottom: 2px solid var(--accent);
+    border-radius: 14px;
+  }
+}

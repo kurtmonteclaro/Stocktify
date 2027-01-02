@@ -331,7 +331,7 @@ function ResultStep({ order, codes, toast, close }: { order: Row; codes: string[
         <h3>{delivered ? 'Here is your stock' : waiting ? 'Waiting for the admin' : 'This order was not completed'}</h3>
         <Status value={statusLabel(order)} />
       </div>
-      {delivered && <pre className="deliverycode buycodes">{formatCodes(codes)}</pre>}
+      {delivered && <pre className="deliverycode buycodes">{formatCodes(codes, order.product_name)}</pre>}
       {unpaid && (
         <p className="notice buywarning">
           <AlertTriangle size={15} />
@@ -344,7 +344,7 @@ function ResultStep({ order, codes, toast, close }: { order: Row; codes: string[
         {delivered && (
           <Button
             onClick={async () => {
-              await navigator.clipboard.writeText(formatCodes(codes))
+              await navigator.clipboard.writeText(formatCodes(codes, order.product_name))
               toast('Codes copied')
             }}
           >

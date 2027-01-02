@@ -1,6 +1,6 @@
 'use client'
 import {useCallback,useEffect,useRef,useState} from 'react'
-import {AlertTriangle,ArrowLeftRight,BarChart3,Bell,Boxes,CalendarDays,Check,CheckCircle2,ChevronRight,ChevronsUpDown,ClipboardList,Contact,FilePlus2,LayoutDashboard,LogOut,Menu,PackagePlus,PanelLeft,Settings as Gear,ShieldCheck,ShoppingBag,Store,UsersRound,X} from 'lucide-react'
+import {AlertTriangle,ArrowLeftRight,BarChart3,Bell,Boxes,CalendarDays,Check,ChevronRight,ChevronsUpDown,ClipboardList,Contact,FilePlus2,LayoutDashboard,LogOut,Menu,PackagePlus,PanelLeft,Settings as Gear,ShieldCheck,ShoppingBag,Store,UsersRound,X} from 'lucide-react'
 import {type Data,type Ctx,type SaleDraft,Brand,Empty,date,isPendingSale,needsVerification} from './shared'
 import {Dashboard} from './dashboard'
 import {BuyerSheet} from './buyers'
@@ -11,6 +11,8 @@ import {CustomerShop} from './shop'
 import {ResellerHome} from './reseller-home'
 import {Settings,Resellers,Reports} from './manage'
 import {CustomerOrderDialog,PendingOrderTabs} from './customer-order'
+import {StockArrival} from './stock-arrival'
+import {isStockArrival} from '@/lib/stock-arrivals'
 import {PaymentPanel} from './payment-panel'
 import {DefectiveLog} from './defective'
 import {ChatWidget} from './chat'
@@ -25,18 +27,15 @@ const reseller=[['Workspace',[['Overview',LayoutDashboard],['Manage Inventory',B
 const customerNav=[['Shop',[['Shop',ShoppingBag],['My Orders',ClipboardList]]],['Preferences',[['Settings',Gear]]]] as const
 const VIEW_ALIAS:Record<string,string>={Inventory:'Manage Inventory','Buy Stock':'Buy Stocks','Customer PO':'Purchase Order',Orders:'Transactions'}
 export function Workspace({initial}:{initial:Data}){
- const [d,D]=useState(initial),role=d.user.role,admin=role==='ADMIN',isCustomer=role==='CUSTOMER',nav=admin?groups:isCustomer?customerNav:reseller,home=admin?'Restock':isCustomer?'Shop':'Overview',[view,V]=useState(home),[pid,P]=useState(''),[order,O]=useState(''),[drawer,S]=useState(false),[notif,N]=useState(false),[msg,T]=useState(''),[paymentAlert,setPaymentAlert]=useState(0),[saleId,setSaleId]=useState(''),[saleRun,setSaleRun]=useState(0),[verifiedPopup,setVerifiedPopup]=useState<{title:string,body:string,orderId:string}|null>(null),[reviewId,setReviewId]=useState(''),[chatTo,setChatTo]=useState({id:'',n:0}),[drafts,setDrafts]=useState<SaleDraft[]>([]),[draft,setDraft]=useState<SaleDraft|undefined>(),{rail}=useLayout()
+ const [d,D]=useState(initial),role=d.user.role,admin=role==='ADMIN',isCustomer=role==='CUSTOMER',nav=admin?groups:isCustomer?customerNav:reseller,home=admin?'Restock':isCustomer?'Shop':'Overview',[view,V]=useState(home),[pid,P]=useState(''),[order,O]=useState(''),[drawer,S]=useState(false),[notif,N]=useState(false),[msg,T]=useState(''),[paymentAlert,setPaymentAlert]=useState(0),[saleId,setSaleId]=useState(''),[saleRun,setSaleRun]=useState(0),[reviewId,setReviewId]=useState(''),[chatTo,setChatTo]=useState({id:'',n:0}),[drafts,setDrafts]=useState<SaleDraft[]>([]),[draft,setDraft]=useState<SaleDraft|undefined>(),{rail}=useLayout()
  const timer=useRef<ReturnType<typeof setTimeout>|null>(null)
  const seenNotifIds=useRef<Set<string>>(new Set(initial.notifications.map((n:any)=>n.id)))
  const toast=useCallback((message:string)=>{T(message);if(timer.current)clearTimeout(timer.current);timer.current=setTimeout(()=>T(''),4200)},[])
  const handleIncomingNotif=useCallback((n:any)=>{
   const title=String(n?.title||''),body=String(n?.body||'')
-  const oid=body.match(/SP-\d{8}-\d+/)?.[0]||''
   if(admin&&['New order awaiting verification','Pre-approved order delivered · verify payment','Manual payment awaiting approval','Order shared in chat for approval'].includes(title)){
    setPaymentAlert(n=>n+1);toast(`${title} · ${body}`)
-  }else if(role==='RESELLER'&&title==='Payment successful · stock delivered'){
-   setVerifiedPopup({title,body,orderId:oid})
-  }else{
+  }else if(!(role==='RESELLER'&&isStockArrival(title))){
    toast(`${title}${body?' · '+body:''}`)
   }
  },[admin,role,toast])
@@ -74,20 +73,7 @@ export function Workspace({initial}:{initial:Data}){
  {sale&&<CustomerOrderDialog key={sale.id} {...ctx} order={sale} close={()=>setSaleId('')} newOrder={()=>{go('Customer PO#'+sale.product_id);setSaleRun(n=>n+1)}}/>}
  {!isCustomer&&<PendingOrderTabs orders={d.orders} openId={saleId} open={setSaleId} more={()=>go('Customer PO')} drafts={drafts} openDraft={openDraft} dropDraft={v=>setDrafts(list=>list.filter(x=>x!==v))}/>}
  {admin&&<PaymentPanel {...ctx} alert={paymentAlert}/>}
- {!admin&&!isCustomer&&verifiedPopup&&<Dialog title="Order verified · Stock added" close={()=>setVerifiedPopup(null)}>
-  <div style={{display:'flex',alignItems:'center',gap:10,marginBottom:12,color:'var(--good)'}}>
-   <CheckCircle2 size={22}/>
-   <b>Your payment has been verified and stock is now in your inventory!</b>
-  </div>
-  <p style={{marginBottom:16,color:'var(--text-secondary)'}}>
-   Order <b>{verifiedPopup.orderId||verifiedPopup.body}</b> is confirmed. You can immediately manage the codes in your inventory or create a customer purchase order.
-  </p>
-  <div className="actionbar">
-   <Button variant="default" onClick={()=>{setVerifiedPopup(null);go('Manage Inventory')}}><Boxes size={14}/>View My Inventory</Button>
-   <Button onClick={()=>{setVerifiedPopup(null);go('Purchase Order')}}><FilePlus2 size={14}/>Create Customer PO</Button>
-   <Button onClick={()=>setVerifiedPopup(null)}>Close</Button>
-  </div>
- </Dialog>}
+ {role==='RESELLER'&&<StockArrival {...ctx}/>}
  {admin&&<ResellerRequests {...ctx} openId={reviewId} setOpenId={setReviewId}/>}
  {welcome&&<Dialog title="You're approved" close={()=>{act('seen',{id:welcome.id}).catch(e=>toast(e.message))}}><p>Your reseller account is ready. You can now buy stock and message the admin.</p><div className="actionbar"><Button variant="default" onClick={()=>{act('seen',{id:welcome.id}).catch(e=>toast(e.message));go('Buy Stocks')}}><ShoppingBag size={14}/>Buy stocks</Button></div></Dialog>}
  <ChatWidget {...ctx} to={chatTo}/>

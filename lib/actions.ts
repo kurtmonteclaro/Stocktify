@@ -198,7 +198,7 @@ export async function action(u:any,op:string,input:unknown){
     }
     return {}
    }
-   case 'seen':{const d=z.object({id:z.uuid().optional()}).parse(input);await q.query('update notifications set seen=true where owner_id=$1 and not seen and ($2::uuid is null or id=$2)',[u.id,d.id||null]);return {}}
+   case 'seen':{const d=z.object({id:z.uuid().optional(),ids:z.array(z.uuid()).min(1).max(200).optional()}).parse(input),ids=d.ids||(d.id?[d.id]:null);await q.query('update notifications set seen=true where owner_id=$1 and not seen and ($2::uuid[] is null or id=any($2::uuid[]))',[u.id,ids]);return {}}
    case 'codes':{const d=z.object({id:z.uuid().optional(),order:orderId.optional()}).parse(input)
     return {items:await rows(q,`select p.name,i.secret,r.state from reseller_inventory r join inventory_items i on i.id=r.item_id join products p on p.id=i.product_id where r.owner_id=$1 and ($2::uuid is null or p.id=$2) and ($3::text is null or r.customer_order=$3) order by p.name`,[u.id,d.id||null,d.order||null])}}
    case 'payment':{const {id}=idSchema.parse(input);const p=await one(q,'select p.qr,p.proof,o.recipient,o.method from payments p join purchase_orders o on o.id=p.order_id where o.id=$1 and (o.owner_id=$2 or $3)',[id,u.id,admin]);check(p,'Order unavailable.',404)

@@ -53,8 +53,14 @@ function unlabelled(raw: string): Account | null {
   return null
 }
 
+// "✅Twitch : account✅name✅Password✅secret": the check marks are the separators.
+const MARK = '[\\s\\u2705\\u2611\\u2713\\u2714\\uFE0F]'
+const MARKED = new RegExp(`^${MARK}*(?:twitch\\s*:\\s*)?account${MARK}+([^\\s\\u2705\\u2611\\u2713\\u2714\\uFE0F]+)${MARK}+password${MARK}+([^\\s\\u2705\\u2611\\u2713\\u2714\\uFE0F]+)${MARK}*$`, 'iu')
+
 export function parseAccount(secret: unknown): Account | null {
   const text = String(secret || '').trim()
+  const marked = text.match(MARKED)
+  if (marked && /[\u2705\u2611\u2713\u2714]/.test(text)) return { username: marked[1], password: marked[2] }
   const supplier = parseSupplierAccount(text)
   if (supplier) return supplier
   if (/логин|пароль/iu.test(text)) return null
@@ -63,10 +69,13 @@ export function parseAccount(secret: unknown): Account | null {
   return text.includes('\n') ? null : unlabelled(text)
 }
 
-/** One code, or several joined by new lines, ready to show or copy. */
-export function formatCodes(value: unknown): string {
+/** One code, or several joined by new lines, ready to show or copy. COTA boxes are numbered: Account #1, #2… */
+export function formatCodes(value: unknown, productName = ''): string {
   const items = Array.isArray(value) ? value.map(String) : splitCodes(String(value || ''))
   const accounts = items.map(parseAccount)
+  if (/\bcota\b/i.test(productName)) {
+    return items.map((item, i) => `Account #${i + 1}\n${accounts[i] ? `username: ${accounts[i]!.username}\npassword: ${accounts[i]!.password}` : item}`).join('\n\n')
+  }
   return items
     .map((item, i) => (accounts[i] ? `Username: ${accounts[i]!.username}\nPassword: ${accounts[i]!.password}` : item))
     .join(accounts.some(Boolean) ? '\n\n' : '\n')

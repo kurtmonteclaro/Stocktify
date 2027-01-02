@@ -6,7 +6,7 @@ export interface Query { query(sql:string,params?:any[]):Promise<{rows:Record<st
 export type Database = Query & {tx<T>(fn:(conn:Query)=>Promise<T>):Promise<T>; exec?(sql:string):Promise<unknown>; close?():Promise<void>}
 const SCHEMA_VERSION = 23
 
-function buildPoolConfig(rawConnectionString: string): PoolConfig {
+export function buildPoolConfig(rawConnectionString: string): PoolConfig {
   const isLocal = /localhost|127\.0\.0\.1|\[::1\]/.test(rawConnectionString)
   let connectionString = rawConnectionString.trim()
   if (!isLocal) {
@@ -27,21 +27,52 @@ function buildPoolConfig(rawConnectionString: string): PoolConfig {
   }
 }
 
-function wrapPool(pool: Pool): Database {
+const LOST = new Set(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', '57P01', '08003', '08006'])
+const connectionLost = (e: any) => LOST.has(e?.code) || /connection terminated|client has encountered a connection error|not queryable/i.test(e?.message || '')
+/** Dropped connections are only found when next used. Each try discards one, so this outlasts a whole pool of them. */
+async function reconnecting<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await run()
+    } catch (e) {
+      if (attempt > 5 || !connectionLost(e)) throw e
+    }
+  }
+}
+
+export function wrapPool(pool: Pool): Database {
+  // Without a listener, a connection dropped while idle would crash the whole server process.
+  pool.on('error', (e) => console.error('Idle database connection dropped', (e as any).code || e.name))
+  // The pool stops listening while a connection is in use; the query itself still reports the failure.
+  pool.on('connect', (c) => c.on('error', () => {}))
+  const begin = async () => {
+    const c = await pool.connect()
+    try {
+      await c.query('begin')
+      return c
+    } catch (e) {
+      c.release(true)
+      throw e
+    }
+  }
   return {
-    query: (s, v) => pool.query(s, v),
+    // Only plain reads are tried again: a write may have been saved before its connection dropped.
+    query: (s, v) => (/^\s*select\b/i.test(s) ? reconnecting(() => pool.query(s, v)) : pool.query(s, v)),
     tx: async (fn) => {
-      const c = await pool.connect()
+      const c = await reconnecting(begin)
+      let broken = false
       try {
-        await c.query('begin')
         const r = await fn(c)
         await c.query('commit')
         return r
       } catch (e) {
-        await c.query('rollback')
+        // Keep the original error, and never reuse a connection that could not roll back.
+        await c.query('rollback').catch(() => {
+          broken = true
+        })
         throw e
       } finally {
-        c.release()
+        c.release(broken)
       }
     },
     close: () => pool.end(),
